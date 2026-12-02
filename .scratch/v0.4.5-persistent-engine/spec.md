@@ -12,24 +12,36 @@ A `fjall` Storage Engine, so data outlives the process. Needs v0.4.2 (otherwise 
 ## Engine
 
 - New crate `crates/psdb-storage-fjall`, mirroring `psdb-storage-memory`. It depends on `psdb-storage` only, never on `psdb-core`.
-- One partition holds every key; the key encoding already separates Namespaces, Collections and Indexes (ADR 0008).
-- LZ4 block compression. Check the feature name in the current `fjall` release.
-- `write_batch` is one atomic `fjall` batch written to the journal without sync; `flush` syncs fully. Satisfies the crash clauses: whole batches, surviving batches a prefix.
-- `scan`'s `Scan` type wraps `fjall`'s range iterator, mapping errors to `StorageError` and ending after the first one. Its frozen view satisfies the loose-view contract (ADR 0018).
+- `fjall = "3.1"` in `[workspace.dependencies]`, default features (they include `lz4`). `fjall` needs Rust 1.90: raise the workspace `rust-version` from 1.89.
+- `fjall` v3 API: `Database::builder(path).open()`, and one keyspace (`db.keyspace(..)`) holds every key; the key encoding already separates Namespaces, Collections and Indexes (ADR 0008).
+- Compression: `fjall`'s default policy, which already uses LZ4 from level 2 down. No compression config.
+- `write_batch` is one `db.batch()` committed with its default durability, which hands the batch to the OS before returning (it survives a process crash, not a power loss). `flush` is `db.persist(PersistMode::SyncAll)`. Satisfies the crash clauses: whole batches, surviving batches a prefix.
+- `scan`'s `Scan` type wraps a plain `ks.range(..)`, mapping errors to `StorageError` and ending after the first one. No `fjall` snapshot: `range` does not freeze its view, but the loose-view contract (ADR 0018) is enough, because the Node filters every read by its Snapshot. A half-seen commit batch has a Commit Timestamp no Snapshot includes yet; a half-seen Garbage Collection batch only touches Versions below the Horizon.
+- Errors (`fjall::Error`):
+  - `Io`, and `Storage` errors wrapping an I/O error: `StorageError::Io`.
+  - `Locked`: `Io` with `ErrorKind::WouldBlock`, as the WAL reports another Node.
+  - `JournalRecovery`, `InvalidVersion`, `Decompress`, `InvalidTrailer`, `InvalidTag`, `Unrecoverable`, other `Storage` errors: `Corruption(e.to_string())`.
+  - `Poisoned`, `KeyspaceDeleted`: `Io(io::Error::other(e))`; poisoned means an earlier write failed.
 
 ## Opening a Node
 
-- `Node::open(dir, open_engine)` replaces `Node::open(engine, dir)`. The Database Layer owns the layout: the WAL in `dir/wal`, the engine in `dir/engine`, and it calls `open_engine(&dir/engine)` to get the engine (dependency injection: `psdb-core` never names a concrete engine). An engine can then only be paired with its own WAL, except through `open_with`, which stays as it is for the simulator.
+- `Node::open(dir, open_engine)` replaces `Node::open(engine, dir)`, with `open_engine: impl FnOnce(&Path) -> psdb_storage::Result<E>`. The Database Layer owns the Data Directory's layout: the WAL in `dir/wal` (as today), the engine in `dir/engine`. It opens (and locks) the WAL first, then calls `open_engine(&dir/engine)`, so a second Node never touches the engine. The opener creates `dir/engine` if it needs it; `MemoryEngine` ignores the path. `psdb-core` never names a concrete engine. An engine can then only be paired with its own WAL, except through `open_with`, which stays as it is for the simulator.
   - `Node::open(dir, |path| FjallEngine::open(path))` in the CLI; `Node::open(dir, |_| Ok(MemoryEngine::new()))` in tests and doc examples.
-- The CLI's data-directory mode opens `fjall`; in-memory mode keeps `MemoryEngine`. `main` is the only place that picks a concrete engine.
+- Dropping a Node calls `engine.flush()`, best effort, ignoring the error: the WAL covers whatever it missed.
 - `Node::new` doc: use it only with an engine that keeps nothing on disk. A persistent engine written without a WAL would later be ahead of any WAL, and `Node::open` refuses it.
+
+## CLI
+
+- The REPL becomes generic: `run<E: StorageEngine>(node: Node<E>)`; the `MemoryEngine` type aliases go.
+- `main` is the only place that picks a concrete engine: `fjall` with `--data-dir`, `MemoryEngine` without.
 
 ## Conformance
 
-- `run_reopen(make, reopen)` beside `run_all` in `psdb-storage/src/conformance.rs`: data written and flushed survives a reopen. No crash check: the simulator's batch log covers the crash clauses.
-- `fjall` runs both suites; `MemoryEngine` runs `run_reopen` through `Arc`.
+- `run_reopen(make)` beside `run_all` in `psdb-storage/src/conformance.rs`, shaped like the WAL suite's `run_all`: `make` creates a fresh store and returns an opener that reopens that same store on each call. The suite drops each engine before reopening (`fjall` locks its directory). Checks data written and flushed survives a reopen. No crash check: the simulator's batch log covers the crash clauses.
+- `fjall` runs both suites, its opener capturing a fresh directory; `MemoryEngine` runs `run_reopen` with an opener cloning an `Arc`.
+- Test directories: `std::env::temp_dir()` + pid + a counter, as in `wal/file.rs`. No `tempfile` dependency.
 
 ## Tests
 
 - A Node on `fjall` commits, closes, reopens on the same directory, and reads its data back. (Replaying only newer WAL Records is already tested in `tests/durability.rs`.)
-- Process crash, in the `fjall` crate: the test starts a child process (itself, selected by an environment variable) that writes numbered batches without `flush`, kills it with `SIGKILL`, reopens the engine and checks that the surviving batches are whole and a prefix of those written.
+- Process crash, in the `fjall` crate: the test starts a child process (itself, selected by an environment variable) that writes numbered batches without `flush`, several keys each, printing each number once `write_batch` returns. The parent kills it with `SIGKILL` after reading 500, reopens the engine and checks: every batch from 1 to at least 500 survived, every batch is whole, and the survivors are a prefix.

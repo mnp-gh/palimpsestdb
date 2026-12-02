@@ -155,6 +155,10 @@ _Avoid_: Build aborted
 One running instance of PalimpsestDB. Until replication exists, PalimpsestDB runs as exactly one Node.
 _Avoid_: Server, instance, replica (until replication is designed), database (a Node holds many Namespaces)
 
+**Data Directory**:
+The directory a Node keeps its WAL and Storage Engine in. A Storage Engine is only ever opened beside the WAL it was Applied from.
+_Avoid_: Data dir, store, database
+
 ## Commit lifecycle
 
 **WAL**:

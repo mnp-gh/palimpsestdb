@@ -91,7 +91,7 @@ A single-threaded library with no network, no durability and no garbage collecti
 
 ## v0.4.5: Persistent engine
 
-- `fjall` Storage Engine in its own crate, one partition, LZ4 block compression; `write_batch` writes the journal unsynced, `flush` syncs
+- `fjall` Storage Engine in its own crate, one keyspace, LZ4 block compression (fjall's default); `write_batch` writes the journal unsynced, `flush` syncs
 - `Node::open(dir, open_engine)`: the Database Layer puts the WAL and the engine in fixed subdirectories and is handed a function that opens the engine, so an engine opens only beside its own WAL; the CLI's data directory runs on `fjall`
 - Conformance suite gains reopen checks (`run_reopen`) next to `run_all`; a `kill -9` test checks `fjall` keeps whole batches and a prefix after a process crash
 
