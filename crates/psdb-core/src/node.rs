@@ -134,7 +134,7 @@ impl CommitState {
     ) -> Result<u64> {
         // Before the WAL: a logged Record the engine cannot Apply would fail
         // every Recovery too.
-        if !write_set.keys().all(|key| keys::fits_engine(key)) {
+        if write_set.keys().any(|key| !keys::fits_engine(key)) {
             return Err(Error::KeyTooLarge);
         }
         // Only the commit lock's holder stores it, so this load sees the newest.

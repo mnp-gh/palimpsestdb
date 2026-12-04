@@ -992,16 +992,25 @@ fn overwriting_a_key_counts_only_its_latest_value_against_the_cap() {
 fn largest_document_fits_the_default_write_set_cap() {
     let node = indexed("s", FieldType::String, false, false);
     let max = node.limits().max_document_bytes;
-    // The worst case: the largest Document, with an indexed string as long
-    // as a key allows (NUL bytes take twice the room in a key), and a
-    // replace that deletes the old entry and adds the new one.
+    // The worst case for the Write Set: the largest Document, with an
+    // indexed string as long as a key allows, replaced by another one. The
+    // replace deletes the old Index entry and adds the new one, and NUL
+    // bytes take twice the room in a key.
     let indexed_chars = 30_000;
-    let doc = |c: &str| doc! { "s": c.repeat(indexed_chars), "pad": "x".repeat(max - indexed_chars - 100) };
+    // Headroom for the field names and the BSON framing.
+    let padding = max - indexed_chars - 100;
+    let largest_document_of = |c: &str| {
+        doc! { "s": c.repeat(indexed_chars), "pad": "x".repeat(padding) }
+    };
     node.insert(&collection("shop.orders"), doc! { "_id": 1 })
         .unwrap();
     for c in ["\0", "x"] {
-        node.replace(&collection("shop.orders"), &Bson::Int32(1), doc(c))
-            .unwrap();
+        node.replace(
+            &collection("shop.orders"),
+            &Bson::Int32(1),
+            largest_document_of(c),
+        )
+        .unwrap();
     }
     let found = node
         .find(
