@@ -21,4 +21,7 @@ exclude_re = [
     # Best effort, and only power loss could tell: the WAL covers whatever
     # the engine had not flushed.
     'replace <impl Drop for Node<E>>::drop with \(\)',
+    # fjall's write_batch already reaches the OS: only power loss could
+    # tell a flush that does not sync.
+    'replace <impl StorageEngine for FjallEngine>::flush -> Result<\(\)> with Ok\(\(\)\)',
 ]
