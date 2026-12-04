@@ -5,13 +5,14 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.4.0"
 edition = "2024"
-# std `File::try_lock`, used to keep a WAL open in one Node at a time.
-rust-version = "1.89"
+# fjall 3.
+rust-version = "1.90"
 repository = "https://github.com/mnp-gh/palimpsestdb"
 
 [workspace.dependencies]
 psdb-storage = { path = "crates/psdb-storage" }
 psdb-storage-memory = { path = "crates/psdb-storage-memory" }
+psdb-storage-fjall = { path = "crates/psdb-storage-fjall" }
 psdb-core = { path = "crates/psdb-core" }
 bson = "3.1"
 serde_json = "1"
@@ -21,6 +22,7 @@ rustyline = "19"
 getrandom = "0.4"
 crc32c = "0.6"
 syn = { version = "2.0", default-features = false }
+fjall = "3.1"
 
 [workspace.lints.rust]
 missing_docs = "deny"

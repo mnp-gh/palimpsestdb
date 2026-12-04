@@ -16,6 +16,7 @@ use bson::{Bson, doc};
 use psdb_core::wal::SimDisk;
 use psdb_core::{Error, FieldPath, FieldSchema, FieldType, IdGenerator, Limits, Node};
 use psdb_storage::{KeyRange, StorageEngine, WriteBatch};
+use psdb_storage_fjall::FjallEngine;
 use psdb_storage_memory::MemoryEngine;
 
 #[test]
@@ -305,4 +306,25 @@ fn failed_append_poisons() {
         node.insert(&collection("shop.orders"), doc! { "_id": 2 }),
         Err(Error::Poisoned)
     ));
+}
+
+#[test]
+fn a_node_on_fjall_reads_its_data_after_reopening() {
+    let dir = std::env::temp_dir().join(format!("psdb-fjall-node-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let node = Node::open(&dir, FjallEngine::open).unwrap();
+    node.create_namespace("shop").unwrap();
+    node.create_collection(&collection("shop.orders")).unwrap();
+    node.insert(&collection("shop.orders"), doc! { "_id": 1, "v": 1 })
+        .unwrap();
+    drop(node);
+
+    let node = Node::open(&dir, FjallEngine::open).unwrap();
+    assert_eq!(
+        node.get(&collection("shop.orders"), &Bson::Int32(1))
+            .unwrap(),
+        Some(doc! { "_id": 1, "v": 1 })
+    );
+    drop(node);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

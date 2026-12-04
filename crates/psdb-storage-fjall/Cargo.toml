@@ -1,0 +1,14 @@
+[package]
+name = "psdb-storage-fjall"
+description = "Persistent Storage Engine for PalimpsestDB, on fjall."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+psdb-storage.workspace = true
+fjall.workspace = true
+
+[lints]
+workspace = true

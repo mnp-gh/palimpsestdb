@@ -9,10 +9,14 @@ Read [GLOSSARY.md](GLOSSARY.md) first; capitalised terms here are defined there.
 ```
 psdb-cli ──────► psdb-core ──────► psdb-storage ◄────── psdb-storage-memory
 (the shell)      (Database Layer)  (StorageEngine trait)  (BTreeMap engine)
+                                         ▲
+                                         └──────────── psdb-storage-fjall
+                                                       (fjall LSM engine)
 ```
 
 - **`psdb-storage`**: the `StorageEngine` trait (ordered byte keys to byte values, atomic batches, range scans as pull iterators) and its conformance suite. It knows nothing about Documents, Versions or Transactions (ADR 0001).
-- **`psdb-storage-memory`**: the only engine until v0.9. Nothing it holds survives a restart; the WAL rebuilds it.
+- **`psdb-storage-memory`**: an engine whose contents never survive a restart; the WAL rebuilds it. Tests and the in-memory shell use it.
+- **`psdb-storage-fjall`**: the persistent engine, on `fjall` (an LSM-tree), in the Data Directory's `engine` subdirectory. A batch reaches the OS before `write_batch` returns, so it survives a process crash; `flush` syncs. The WAL stays the authority (ADR 0015).
 - **`psdb-core`**: the Database Layer, everything that gives bytes meaning. Generic over the engine: `Node<E: StorageEngine>`.
 - **`psdb-cli`**: the `psdb` shell, the only binary shipped. It picks the engine.
 - **`psdb-lint`**: a development tool, not part of the database: the comment rules from `docs/CONVENTIONS.md` that clippy cannot check. `scripts/lint.sh` runs it.
