@@ -9,6 +9,7 @@ mod common;
 
 use common::{collection, durable_shop, open};
 
+use std::path::Path;
 use std::sync::Arc;
 
 use bson::{Bson, doc};
@@ -68,12 +69,23 @@ fn a_data_directory_is_open_in_one_node_at_a_time() {
     let _ = std::fs::remove_dir_all(&dir);
     let node = Node::open(&dir, |_| Ok(MemoryEngine::new())).unwrap();
     assert!(matches!(
-        Node::open(&dir, |_| -> psdb_storage::Result<MemoryEngine> {
-            panic!("a second Node must not touch the engine")
-        }),
+        Node::open(&dir, must_not_open),
         Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock
     ));
     drop(node);
+    Node::open(&dir, |_| Ok(MemoryEngine::new())).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// An engine opener for a Node that must fail before opening its engine.
+fn must_not_open(_: &Path) -> psdb_storage::Result<MemoryEngine> {
+    panic!("a second Node must not touch the engine")
+}
+
+#[test]
+fn the_engine_opens_in_the_engine_subdirectory() {
+    let dir = std::env::temp_dir().join(format!("psdb-engine-path-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     let mut engine_path = None;
     Node::open(&dir, |path| {
         engine_path = Some(path.to_path_buf());

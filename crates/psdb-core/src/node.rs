@@ -196,11 +196,14 @@ impl<E: StorageEngine> Node<E> {
     }
 
     /// Open a durable Node in the Data Directory `dir`, creating it if
-    /// needed: the WAL in `dir/wal`, the engine in `dir/engine`. Locks the
-    /// WAL first, then calls `open_engine` with the engine's path, so a
-    /// second Node never touches the engine; the opener creates that path
-    /// if it needs it. Then replays into the engine the WAL Records it does
-    /// not hold yet.
+    /// needed. The Data Directory holds the WAL in `dir/wal` and the engine
+    /// in `dir/engine`. Opening:
+    ///
+    /// 1. opens and locks the WAL, so a second Node on `dir` fails here,
+    ///    before it can touch the engine;
+    /// 2. calls `open_engine(dir/engine)`, which creates that path if it
+    ///    needs one;
+    /// 3. replays into the engine the WAL Records it does not hold yet.
     ///
     /// # Errors
     ///
