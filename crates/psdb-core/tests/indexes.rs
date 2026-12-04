@@ -992,27 +992,24 @@ fn overwriting_a_key_counts_only_its_latest_value_against_the_cap() {
 fn largest_document_fits_the_default_write_set_cap() {
     let node = indexed("s", FieldType::String, false, false);
     let max = node.limits().max_document_bytes;
-    // An indexed string almost as large as the Document: the entry key
-    // carries the whole value, doubling what the write adds.
-    let doc = doc! { "_id": 1, "s": "x".repeat(max - 100) };
-    node.insert(&collection("shop.orders"), doc).unwrap();
-    assert_eq!(
-        node.find(
-            &collection("shop.orders"),
-            &doc! { "s": "x".repeat(max - 100) }
-        )
-        .unwrap()
-        .len(),
-        1
-    );
-    // The worst case: a replace deletes the old entry and adds the new one,
-    // and NUL bytes take twice the room in a key.
-    for s in ["\0".repeat(max - 100), "\0".repeat(max - 101)] {
-        assert!(
-            node.replace(&collection("shop.orders"), &Bson::Int32(1), doc! { "s": s })
-                .unwrap()
-        );
+    // The worst case: the largest Document, with an indexed string as long
+    // as a key allows (NUL bytes take twice the room in a key), and a
+    // replace that deletes the old entry and adds the new one.
+    let indexed_chars = 30_000;
+    let doc = |c: &str| doc! { "s": c.repeat(indexed_chars), "pad": "x".repeat(max - indexed_chars - 100) };
+    node.insert(&collection("shop.orders"), doc! { "_id": 1 })
+        .unwrap();
+    for c in ["\0", "x"] {
+        node.replace(&collection("shop.orders"), &Bson::Int32(1), doc(c))
+            .unwrap();
     }
+    let found = node
+        .find(
+            &collection("shop.orders"),
+            &doc! { "s": "x".repeat(indexed_chars) },
+        )
+        .unwrap();
+    assert_eq!(ids(&found), [Bson::Int32(1)]);
 }
 
 #[test]
@@ -1363,4 +1360,36 @@ fn index_plan_with_overlapping_ranges_returns_each_document_once() {
     ] };
     let found = node.find(&orders, &filter).unwrap();
     assert_eq!(ids(&found), (0..9).map(Bson::Int32).collect::<Vec<_>>());
+}
+
+#[test]
+fn an_indexed_value_too_long_for_a_key_is_refused_before_the_wal() {
+    let disk = SimDisk::new();
+    let node = durable_shop(&disk);
+    let path = field_path("name");
+    node.set_field_type(
+        &collection("shop.orders"),
+        &path,
+        field(FieldType::String, false),
+    )
+    .unwrap();
+    node.create_index(&collection("shop.orders"), &path, false)
+        .unwrap();
+
+    let err = node
+        .insert(
+            &collection("shop.orders"),
+            doc! { "_id": 1, "name": "x".repeat(70_000) },
+        )
+        .unwrap_err();
+    assert!(matches!(err, Error::KeyTooLarge), "{err}");
+    assert!(err.to_string().contains("65535 bytes"), "{err}");
+    assert!(!err.is_retryable() && !err.requires_reopen());
+    node.insert(&collection("shop.orders"), doc! { "_id": 2, "name": "ok" })
+        .unwrap();
+    drop(node);
+
+    let node = common::open(&disk).unwrap();
+    let found = node.find(&collection("shop.orders"), &doc! {}).unwrap();
+    assert_eq!(ids(&found), [Bson::Int32(2)]);
 }

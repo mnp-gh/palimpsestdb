@@ -132,6 +132,11 @@ impl CommitState {
         poisoned: &AtomicBool,
         write_set: &WriteSet,
     ) -> Result<u64> {
+        // Before the WAL: a logged Record the engine cannot Apply would fail
+        // every Recovery too.
+        if !write_set.keys().all(|key| keys::fits_engine(key)) {
+            return Err(Error::KeyTooLarge);
+        }
         // Only the commit lock's holder stores it, so this load sees the newest.
         let commit_ts = latest_visible_commit_ts.load(Ordering::Relaxed) + 1;
         match &mut self.wal {

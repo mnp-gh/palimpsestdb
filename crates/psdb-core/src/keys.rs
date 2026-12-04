@@ -331,6 +331,12 @@ fn push_escaped(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(&[0x00, 0x00]);
 }
 
+/// Whether every physical key of `logical` fits a Storage Engine
+/// ([`MAX_KEY_BYTES`](psdb_storage::MAX_KEY_BYTES)).
+pub(crate) fn fits_engine(logical: &[u8]) -> bool {
+    logical.len() + TIMESTAMP_BYTES <= psdb_storage::MAX_KEY_BYTES
+}
+
 /// The physical key of the Version of `logical` committed at `commit_ts`.
 pub(crate) fn physical_key(logical: &[u8], commit_ts: u64) -> Vec<u8> {
     let mut key = Vec::with_capacity(logical.len() + TIMESTAMP_BYTES);
@@ -489,6 +495,12 @@ mod tests {
     #[test]
     fn int32_and_int64_are_the_same_id() {
         assert_eq!(encode(&Bson::Int32(5)), encode(&Bson::Int64(5)));
+    }
+
+    #[test]
+    fn a_logical_key_fits_the_engine_with_its_eight_timestamp_bytes() {
+        assert!(fits_engine(&vec![0; 65_535 - 8]));
+        assert!(!fits_engine(&vec![0; 65_535 - 7]));
     }
 
     #[test]

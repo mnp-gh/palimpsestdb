@@ -23,6 +23,14 @@ A `fjall` Storage Engine, so data outlives the process. Needs v0.4.2 (otherwise 
   - `JournalRecovery`, `InvalidVersion`, `Decompress`, `InvalidTrailer`, `InvalidTag`, `Unrecoverable`, other `Storage` errors: `Corruption(e.to_string())`.
   - `Poisoned`, `KeyspaceDeleted`: `Io(io::Error::other(e))`; poisoned means an earlier write failed.
 
+## Keys fjall refuses
+
+`fjall` panics on an empty key and on keys over 65,535 bytes. Decided after the spec was written:
+
+- The Storage Engine contract gains rule 6: keys are 1 to `MAX_KEY_BYTES` (65,535) bytes; an engine may fail or panic on others. The conformance suite drops the empty key and writes a key of exactly `MAX_KEY_BYTES`.
+- `CommitState::apply_commit` refuses a Write Set whose physical keys would exceed `MAX_KEY_BYTES` with `Error::KeyTooLarge`, before the WAL append: a logged Record the engine cannot Apply would fail every Recovery. Index entry keys carry the indexed value and Catalog keys the name, neither otherwise capped.
+- `FjallEngine::write_batch` also returns an error instead of panicking, as a backstop.
+
 ## Opening a Node
 
 - `Node::open(dir, open_engine)` replaces `Node::open(engine, dir)`, with `open_engine: impl FnOnce(&Path) -> psdb_storage::Result<E>`. The Database Layer owns the Data Directory's layout: the WAL in `dir/wal` (as today), the engine in `dir/engine`. It opens (and locks) the WAL first, then calls `open_engine(&dir/engine)`, so a second Node never touches the engine. The opener creates `dir/engine` if it needs it; `MemoryEngine` ignores the path. `psdb-core` never names a concrete engine. An engine can then only be paired with its own WAL, except through `open_with`, which stays as it is for the simulator.

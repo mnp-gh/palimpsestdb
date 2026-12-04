@@ -107,6 +107,10 @@ pub enum Error {
     /// (the write is not made), or the WAL Record would exceed 4 GiB
     /// (nothing is committed). Not an Abort, and not retryable.
     TransactionTooLarge,
+    /// A key the commit would write exceeds
+    /// [`MAX_KEY_BYTES`](psdb_storage::MAX_KEY_BYTES): an indexed value or
+    /// a name is too long. Nothing is committed. Not retryable.
+    KeyTooLarge,
     /// The commit could not be confirmed Durable, or was Durable but could
     /// not be Applied: the Transaction may or may not be present after the
     /// Node is reopened. Not an Abort, and not retryable. The Node
@@ -177,6 +181,11 @@ impl fmt::Display for Error {
             Error::UnrecognisedWal(msg) => write!(f, "unrecognised WAL: {msg}"),
             Error::TransactionTooLarge => f.write_str(
                 "transaction too large: its write set would exceed the configured limit or its WAL record 4 GiB",
+            ),
+            Error::KeyTooLarge => write!(
+                f,
+                "key too large: an indexed value or a name makes a key longer than {} bytes",
+                psdb_storage::MAX_KEY_BYTES
             ),
             Error::CommitOutcomeUnknown(cause) => write!(
                 f,
