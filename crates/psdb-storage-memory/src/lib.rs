@@ -115,10 +115,20 @@ impl MemoryScan<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::MemoryEngine;
 
     #[test]
     fn passes_conformance_suite() {
         psdb_storage::conformance::run_all(MemoryEngine::new);
+    }
+
+    #[test]
+    fn passes_reopen_suite() {
+        psdb_storage::conformance::run_reopen(|| {
+            let engine = Arc::new(MemoryEngine::new());
+            move || Arc::clone(&engine)
+        });
     }
 }

@@ -4,7 +4,8 @@
 //! atomic batched writes. It knows nothing about Documents, Versions or
 //! Transactions: those live in the Database Layer (see ADR 0001).
 //!
-//! Every implementation must pass [`conformance::run_all`].
+//! Every implementation must pass [`conformance::run_all`] and
+//! [`conformance::run_reopen`].
 
 use std::fmt;
 

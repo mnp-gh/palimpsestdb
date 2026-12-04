@@ -18,4 +18,7 @@ exclude_re = [
     # Compiled only with the `testing` feature, which psdb-storage's own
     # tests leave off; where it is on, `Default` does not compile.
     'replace <impl StorageEngine for std::sync::Arc<E>>::scan',
+    # Best effort, and only power loss could tell: the WAL covers whatever
+    # the engine had not flushed.
+    'replace <impl Drop for Node<E>>::drop with \(\)',
 ]

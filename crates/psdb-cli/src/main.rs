@@ -79,7 +79,7 @@ fn main() {
     };
     let (opened, mode) = match &data_dir {
         Some(dir) => (
-            Node::open(MemoryEngine::new(), dir),
+            Node::open(dir, |_| Ok(MemoryEngine::new())),
             format!("data in {}", dir.display()),
         ),
         None => (Node::new(MemoryEngine::new()), "in-memory".to_string()),

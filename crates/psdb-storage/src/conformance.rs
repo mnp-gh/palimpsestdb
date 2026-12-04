@@ -14,6 +14,21 @@
 //! atomicity and ordering, read-your-writes). Crash behaviour needs a
 //! persistent engine and is checked by the crash tests that arrive with the
 //! WAL.
+//!
+//! [`run_reopen`] checks that flushed data survives reopening the same
+//! store. `make` picks a fresh, empty store and returns an opener for it;
+//! each call of the opener opens that store:
+//!
+//! ```
+//! # use std::sync::Arc;
+//! # use psdb_storage::{conformance, StorageEngine};
+//! # fn check<E: StorageEngine>(new_engine: impl Fn() -> E) {
+//! conformance::run_reopen(|| {
+//!     let engine = Arc::new(new_engine());
+//!     move || Arc::clone(&engine)
+//! });
+//! # }
+//! ```
 #![expect(clippy::unwrap_used, reason = "test code: a failure should panic")]
 
 use std::collections::BTreeMap;
@@ -34,6 +49,48 @@ pub fn run_all<E: StorageEngine>(make: impl Fn() -> E) {
     scan_prefix(&make());
     scan_survives_writes_between_next_calls(&make());
     matches_model_under_random_ops(&make());
+}
+
+/// Run every reopen check, each against a fresh store from `make`. The
+/// suite drops each engine before opening the store again. Panics on the
+/// first violation.
+pub fn run_reopen<E: StorageEngine, O: FnMut() -> E>(make: impl Fn() -> O) {
+    reopened_fresh_store_is_empty(make());
+    flushed_batches_survive_reopen(make());
+}
+
+fn reopened_fresh_store_is_empty<E: StorageEngine>(mut open: impl FnMut() -> E) {
+    drop(open());
+    assert_eq!(
+        collect(&open(), &KeyRange::all()),
+        [],
+        "a fresh store must reopen empty"
+    );
+}
+
+fn flushed_batches_survive_reopen<E: StorageEngine>(mut open: impl FnMut() -> E) {
+    let engine = open();
+    write(&engine, |b| {
+        b.put("a", "1").put("b", "2").put("c", "3");
+    });
+    write(&engine, |b| {
+        b.put("b", "22").delete("c");
+    });
+    engine.flush().expect("flush failed");
+    drop(engine);
+
+    let expected = [
+        (b"a".to_vec(), b"1".to_vec()),
+        (b"b".to_vec(), b"22".to_vec()),
+    ];
+    let engine = open();
+    assert_eq!(collect(&engine, &KeyRange::all()), expected);
+    drop(engine);
+    assert_eq!(
+        collect(&open(), &KeyRange::all()),
+        expected,
+        "a second reopen must find the same data"
+    );
 }
 
 fn get_missing_key<E: StorageEngine>(engine: &E) {

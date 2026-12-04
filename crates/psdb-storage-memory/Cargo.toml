@@ -9,5 +9,8 @@ repository.workspace = true
 [dependencies]
 psdb-storage.workspace = true
 
+[dev-dependencies]
+psdb-storage = { workspace = true, features = ["testing"] }
+
 [lints]
 workspace = true

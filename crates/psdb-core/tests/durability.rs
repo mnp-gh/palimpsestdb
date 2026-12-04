@@ -66,13 +66,21 @@ fn reopen_replays_every_commit() {
 fn a_data_directory_is_open_in_one_node_at_a_time() {
     let dir = std::env::temp_dir().join(format!("psdb-lock-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let node = Node::open(MemoryEngine::new(), &dir).unwrap();
+    let node = Node::open(&dir, |_| Ok(MemoryEngine::new())).unwrap();
     assert!(matches!(
-        Node::open(MemoryEngine::new(), &dir),
+        Node::open(&dir, |_| -> psdb_storage::Result<MemoryEngine> {
+            panic!("a second Node must not touch the engine")
+        }),
         Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock
     ));
     drop(node);
-    Node::open(MemoryEngine::new(), &dir).unwrap();
+    let mut engine_path = None;
+    Node::open(&dir, |path| {
+        engine_path = Some(path.to_path_buf());
+        Ok(MemoryEngine::new())
+    })
+    .unwrap();
+    assert_eq!(engine_path, Some(dir.join("engine")));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

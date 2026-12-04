@@ -10,5 +10,9 @@ repository.workspace = true
 # Test support: `impl StorageEngine for Arc<E>`.
 testing = []
 
+[dev-dependencies]
+# Turns on `testing` for this crate's doc tests.
+psdb-storage = { path = ".", features = ["testing"] }
+
 [lints]
 workspace = true

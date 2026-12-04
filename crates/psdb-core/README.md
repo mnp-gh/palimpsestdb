@@ -8,7 +8,7 @@ use psdb_core::Node;
 use psdb_storage_memory::MemoryEngine;
 
 // Durable: the WAL lives in ./data and is replayed on every open.
-let node = Node::open(MemoryEngine::new(), "data")?;
+let node = Node::open("data", |_| Ok(MemoryEngine::new()))?;
 node.create_namespace("shop")?;
 let orders = "shop.orders".parse()?;
 node.create_collection(&orders)?;
