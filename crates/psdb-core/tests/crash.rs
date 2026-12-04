@@ -179,7 +179,7 @@ fn kill_child() {
     let Some(dir) = std::env::var_os(CHILD_DIR) else {
         return;
     };
-    let node = Node::open(MemoryEngine::new(), dir).unwrap();
+    let node = Node::open(dir, |_| Ok(MemoryEngine::new())).unwrap();
     node.create_namespace("shop").unwrap();
     node.create_collection(&collection("shop.orders")).unwrap();
     let mut out = std::io::stdout().lock();
@@ -234,7 +234,7 @@ fn kill_keeps_exactly_a_prefix_of_commits() {
 }
 
 fn recovered_ids(dir: &Path) -> Vec<i32> {
-    let node = Node::open(MemoryEngine::new(), dir).unwrap();
+    let node = Node::open(dir, |_| Ok(MemoryEngine::new())).unwrap();
     match state(&node).orders {
         Some(docs) => docs.into_keys().collect(),
         None => Vec::new(),

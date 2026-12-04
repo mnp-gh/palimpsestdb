@@ -173,6 +173,10 @@ impl<E: StorageEngine> Node<E> {
     /// durable. An engine that already holds data is reopened where it
     /// left off.
     ///
+    /// Use it only with an engine that keeps nothing on disk: a persistent
+    /// engine written without a WAL would later be ahead of any WAL, and
+    /// [`open`](Self::open) refuses it.
+    ///
     /// # Errors
     ///
     /// [`Error::Corruption`] if the engine holds data without
@@ -191,14 +195,18 @@ impl<E: StorageEngine> Node<E> {
         Self::recover(engine, limits, IdGenerator::default(), None)
     }
 
-    /// Open a durable Node whose WAL lives in `dir`, creating `dir` and
-    /// the WAL if needed, and replay into `engine` the WAL Records it does
+    /// Open a durable Node in the Data Directory `dir`, creating it if
+    /// needed: the WAL in `dir/wal`, the engine in `dir/engine`. Locks the
+    /// WAL first, then calls `open_engine` with the engine's path, so a
+    /// second Node never touches the engine; the opener creates that path
+    /// if it needs it. Then replays into the engine the WAL Records it does
     /// not hold yet.
     ///
     /// # Errors
     ///
     /// - [`Error::Io`] if another Node has `dir` open, or `dir` or the WAL
     ///   cannot be created.
+    /// - [`Error::Storage`] if `open_engine` fails.
     /// - Those of [`open_with`](Self::open_with).
     ///
     /// ```
@@ -208,19 +216,24 @@ impl<E: StorageEngine> Node<E> {
     ///
     /// # let dir = std::env::temp_dir().join(format!("psdb-doc-{}", std::process::id()));
     /// # let _ = std::fs::remove_dir_all(&dir);
-    /// let node = Node::open(MemoryEngine::new(), &dir)?;
+    /// let node = Node::open(&dir, |_| Ok(MemoryEngine::new()))?;
     /// node.create_namespace("shop")?;
     /// drop(node);
     ///
-    /// let node = Node::open(MemoryEngine::new(), &dir)?;
+    /// let node = Node::open(&dir, |_| Ok(MemoryEngine::new()))?;
     /// assert_eq!(node.list_namespaces()?, ["shop"]);
     /// # std::fs::remove_dir_all(&dir)?;
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn open(engine: E, dir: impl AsRef<Path>) -> Result<Self> {
+    pub fn open(
+        dir: impl AsRef<Path>,
+        open_engine: impl FnOnce(&Path) -> psdb_storage::Result<E>,
+    ) -> Result<Self> {
+        let dir = dir.as_ref();
+        let wal = OsWalFile::open(dir)?;
         Self::open_with(
-            engine,
-            OsWalFile::open(dir)?,
+            open_engine(&dir.join("engine"))?,
+            wal,
             Limits::default(),
             IdGenerator::default(),
         )
@@ -539,5 +552,12 @@ impl<E: StorageEngine> Node<E> {
             let _guard = self.commit_lock.lock().expect("lock poisoned");
             panic!("test induced panic to poison commit lock");
         }));
+    }
+}
+
+impl<E: StorageEngine> Drop for Node<E> {
+    fn drop(&mut self) {
+        // Best effort: the WAL covers whatever the engine missed.
+        let _ = self.engine.flush();
     }
 }
