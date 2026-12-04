@@ -33,7 +33,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::{KeyRange, StorageEngine, WriteBatch, WriteOp};
+use crate::{KeyRange, MAX_KEY_BYTES, StorageEngine, WriteBatch, WriteOp};
 
 /// Run every conformance check against fresh engines from `make`. Panics on
 /// the first violation.
@@ -43,7 +43,7 @@ pub fn run_all<E: StorageEngine>(make: impl Fn() -> E) {
     later_batch_overwrites(&make());
     delete_removes(&make());
     later_op_in_batch_wins(&make());
-    empty_key_and_empty_value(&make());
+    empty_value_and_longest_key(&make());
     scan_is_byte_ordered(&make());
     scan_respects_range_bounds(&make());
     scan_prefix(&make());
@@ -152,16 +152,16 @@ fn later_op_in_batch_wins<E: StorageEngine>(engine: &E) {
     );
 }
 
-fn empty_key_and_empty_value<E: StorageEngine>(engine: &E) {
+fn empty_value_and_longest_key<E: StorageEngine>(engine: &E) {
+    let longest = vec![b'k'; MAX_KEY_BYTES];
     write(engine, |b| {
-        b.put(Vec::new(), "empty-key")
-            .put("empty-value", Vec::new());
+        b.put("empty-value", Vec::new()).put(longest.clone(), "v");
     });
-    assert_eq!(engine.get(b"").unwrap().as_deref(), Some(&b"empty-key"[..]));
     assert_eq!(
         engine.get(b"empty-value").unwrap().as_deref(),
         Some(&b""[..])
     );
+    assert_eq!(engine.get(&longest).unwrap().as_deref(), Some(&b"v"[..]));
 }
 
 fn scan_is_byte_ordered<E: StorageEngine>(engine: &E) {

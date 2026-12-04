@@ -11,6 +11,10 @@ use std::fmt;
 
 pub mod conformance;
 
+/// The longest key a Storage Engine must accept, in bytes (see
+/// [`StorageEngine`] rule 6).
+pub const MAX_KEY_BYTES: usize = 65_535;
+
 /// A half-open range of keys, `[start, end)`, compared byte by byte.
 ///
 /// `end: None` means "to the end of the keyspace".
@@ -208,6 +212,8 @@ pub type Result<T> = std::result::Result<T, StorageError>;
 ///    durability comes from the Database Layer's WAL (ADR 0004).
 ///    [`flush`](Self::flush) makes everything written so far durable, if the
 ///    engine is persistent at all.
+/// 6. **Key length.** Callers write only keys of 1 to [`MAX_KEY_BYTES`]
+///    bytes; an engine may fail or panic on others.
 ///
 /// Engines are `Send + Sync`: every method takes `&self`, so implementations
 /// use interior mutability.

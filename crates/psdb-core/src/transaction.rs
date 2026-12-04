@@ -498,6 +498,8 @@ impl<'node, E: StorageEngine> Transaction<'node, E> {
     ///   committed to a Collection whose every Document this one checked.
     /// - [`Error::TransactionTooLarge`], in a durable Node, if its WAL Record
     ///   would exceed 4 GiB; nothing is written.
+    /// - [`Error::KeyTooLarge`] if an indexed value or a name makes a key
+    ///   too long; nothing is written.
     /// - [`Error::CommitOutcomeUnknown`] if the WAL or the engine fails
     ///   partway. This poisons the Node: every later commit, read-only or
     ///   not, fails with [`Error::Poisoned`].
