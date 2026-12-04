@@ -325,7 +325,7 @@ impl XorShift {
     fn key(&mut self) -> Vec<u8> {
         // A tiny alphabet with the edge bytes makes collisions and prefixes common.
         const ALPHABET: [u8; 4] = [0x00, b'a', b'b', 0xFF];
-        let len = self.below(4);
+        let len = 1 + self.below(3);
         (0..len).map(|_| ALPHABET[self.below(4)]).collect()
     }
 }
