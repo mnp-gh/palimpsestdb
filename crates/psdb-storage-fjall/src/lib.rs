@@ -41,6 +41,7 @@ impl FjallEngine {
     }
 }
 
+/// The [`StorageError`] a `fjall` error is reported as.
 fn storage_error(e: fjall::Error) -> StorageError {
     match e {
         fjall::Error::Io(e) | fjall::Error::Storage(fjall::LsmError::Io(e)) => StorageError::Io(e),
@@ -67,9 +68,6 @@ impl StorageEngine for FjallEngine {
     type Scan<'a> = FjallScan;
 
     fn scan(&self, range: &KeyRange) -> FjallScan {
-        if range.end.as_ref().is_some_and(|end| *end <= range.start) {
-            return FjallScan { iter: None };
-        }
         let end = range.end.clone().map_or(Bound::Unbounded, Bound::Excluded);
         // No fjall snapshot: the loose view is enough (ADR 0018), since the
         // Node filters every read by its Snapshot.
@@ -80,22 +78,19 @@ impl StorageEngine for FjallEngine {
     }
 
     fn write_batch(&self, batch: WriteBatch) -> Result<()> {
+        // Nothing reaches fjall until `commit`, so an early return writes
+        // nothing.
         let mut fjall_batch = self.db.batch();
         for op in batch.into_ops() {
-            let (WriteOp::Put { key, .. } | WriteOp::Delete { key }) = &op;
-            // fjall panics on these; the Database Layer never writes them.
-            if key.is_empty() || key.len() > MAX_KEY_BYTES {
-                return Err(StorageError::Io(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!(
-                        "a key of {} bytes is outside 1..={MAX_KEY_BYTES}",
-                        key.len()
-                    ),
-                )));
-            }
             match op {
-                WriteOp::Put { key, value } => fjall_batch.insert(&self.keyspace, key, value),
-                WriteOp::Delete { key } => fjall_batch.remove(&self.keyspace, key),
+                WriteOp::Put { key, value } => {
+                    check_key_length(&key)?;
+                    fjall_batch.insert(&self.keyspace, key, value);
+                }
+                WriteOp::Delete { key } => {
+                    check_key_length(&key)?;
+                    fjall_batch.remove(&self.keyspace, key);
+                }
             }
         }
         fjall_batch.commit().map_err(storage_error)
@@ -106,9 +101,25 @@ impl StorageEngine for FjallEngine {
     }
 }
 
+/// An error for a key outside the contract's 1 to [`MAX_KEY_BYTES`] bytes,
+/// which `fjall` would panic on. The Database Layer never writes one.
+fn check_key_length(key: &[u8]) -> Result<()> {
+    if key.is_empty() || key.len() > MAX_KEY_BYTES {
+        return Err(StorageError::Io(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "a key of {} bytes is outside 1..={MAX_KEY_BYTES}",
+                key.len()
+            ),
+        )));
+    }
+    Ok(())
+}
+
 /// The iterator [`FjallEngine::scan`] returns. It ends after its first
 /// error.
 pub struct FjallScan {
+    /// `None` once an error has been returned.
     iter: Option<fjall::Iter>,
 }
 
@@ -116,8 +127,9 @@ impl Iterator for FjallScan {
     type Item = Result<(Vec<u8>, Vec<u8>)>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let next = self.iter.as_mut()?.next()?.into_inner();
-        match next {
+        let iter = self.iter.as_mut()?;
+        let entry = iter.next()?;
+        match entry.into_inner() {
             Ok((key, value)) => Some(Ok((key.to_vec(), value.to_vec()))),
             Err(e) => {
                 self.iter = None;

@@ -65,6 +65,8 @@ fn kill_child() {
     let mut out = std::io::stdout().lock();
     for n in 1..u32::MAX {
         let mut batch = WriteBatch::new();
+        // Every key's value is its batch number, so the parent can count
+        // how many keys of each batch survived.
         for k in 0..KEYS_PER_BATCH {
             batch.put(format!("{n:010}-{k}"), n.to_be_bytes());
         }
@@ -95,9 +97,8 @@ fn kill_keeps_whole_batches_and_a_prefix() {
     let mut keys_per_batch = BTreeMap::<u32, u32>::new();
     for entry in FjallEngine::open(&dir).unwrap().scan(&KeyRange::all()) {
         let (_, value) = entry.unwrap();
-        *keys_per_batch
-            .entry(u32::from_be_bytes(value.try_into().unwrap()))
-            .or_default() += 1;
+        let batch_number = u32::from_be_bytes(value.try_into().unwrap());
+        *keys_per_batch.entry(batch_number).or_default() += 1;
     }
     let survivors = u32::try_from(keys_per_batch.len()).unwrap();
     assert!(survivors >= KILL_AFTER, "{survivors} batches survived");
