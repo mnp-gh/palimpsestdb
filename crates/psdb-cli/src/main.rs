@@ -85,8 +85,8 @@ fn main() {
     }
 }
 
-/// The shell over the Node `opened`, whatever its engine; `mode` says
-/// where its data lives.
+/// Run the shell over the Node `opened`, or exit if it failed to open.
+/// `mode` says where its data lives, for messages.
 fn run<E: StorageEngine>(opened: psdb_core::Result<Node<E>>, mode: &str) {
     let node = match opened {
         Ok(node) => node,
