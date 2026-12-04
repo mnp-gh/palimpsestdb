@@ -1,6 +1,6 @@
 # psdb-cli
 
-`psdb`: an interactive shell over an embedded PalimpsestDB. Values are MongoDB relaxed Extended JSON. With `--data-dir <path>`, every commit is durable in a WAL in that directory; without it, all data is lost on exit.
+`psdb`: an interactive shell over an embedded PalimpsestDB. Values are MongoDB relaxed Extended JSON. With `--data-dir <path>`, every commit is durable in that directory: a WAL in `wal` and a `fjall` Storage Engine in `engine`. Without it, all data is lost on exit.
 
 ```
 $ cargo run -p psdb-cli -- --data-dir ./data
@@ -21,4 +21,4 @@ Commands piped in on stdin run as a script: the first error stops it with exit s
 
 Only one `psdb` (or other Node) can have a `--data-dir` open at a time; a second one fails to start.
 
-**Depends on:** `psdb-core`, `psdb-storage-memory`. This is where the Storage Engine is chosen.
+**Depends on:** `psdb-core`, `psdb-storage`, `psdb-storage-fjall`, `psdb-storage-memory`. This is where the Storage Engine is chosen: `fjall` with `--data-dir`, `MemoryEngine` without.

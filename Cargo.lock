@@ -635,6 +635,8 @@ version = "0.4.0"
 dependencies = [
  "bson",
  "psdb-core",
+ "psdb-storage",
+ "psdb-storage-fjall",
  "psdb-storage-memory",
  "rustyline",
  "serde_json",

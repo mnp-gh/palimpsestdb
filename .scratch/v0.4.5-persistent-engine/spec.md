@@ -1,6 +1,6 @@
 # v0.4.5: Persistent engine
 
-Status: ready-for-agent
+Status: resolved
 
 A `fjall` Storage Engine, so data outlives the process. Needs v0.4.2 (otherwise a reopened engine cannot be opened) and v0.4.4 (its `scan` is a pull iterator). Design: [ADR 0015](../../docs/adr/0015-wal-is-the-authority-engine-may-lag.md).
 
