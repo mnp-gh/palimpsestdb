@@ -1,12 +1,18 @@
 //! The `psdb` binary run on a script through stdin, as a user pipes one in.
 #![expect(clippy::unwrap_used, reason = "test code: a failure should panic")]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a data dir is tested on the real filesystem"
+)]
 
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-/// Run `script` through `psdb` and return its exit success and stdout.
-fn run(script: &str) -> (bool, String) {
+/// Run `script` through `psdb` with `args` and return its exit success and
+/// stdout.
+fn run(args: &[&str], script: &str) -> (bool, String) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_psdb"))
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -58,11 +64,32 @@ fn every_command_does_what_it_prints() {
     let commands: Vec<&str> = steps.iter().map(|(command, _)| *command).collect();
     let script = commands.join("\n") + "\n";
     let expected: String = steps.iter().map(|(_, output)| *output).collect();
-    assert_eq!(run(&script), (true, expected));
+    assert_eq!(run(&[], &script), (true, expected));
 }
 
 #[test]
 fn a_script_stops_at_its_first_failed_step() {
     let script = "create-ns shop\ncreate-ns shop\nnamespaces\n";
-    assert_eq!(run(script), (false, String::new()));
+    assert_eq!(run(&[], script), (false, String::new()));
+}
+
+#[test]
+fn a_data_dir_keeps_data_across_runs() {
+    let dir = std::env::temp_dir().join(format!("psdb-cli-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let args = ["--data-dir", dir.to_str().unwrap()];
+    let (ok, _) = run(
+        &args,
+        "create-ns shop\ncreate-coll shop.orders\ninsert shop.orders {\"_id\": 1}\n",
+    );
+    assert!(ok);
+    assert_eq!(
+        run(&args, "get shop.orders 1\n"),
+        (true, "{\"_id\":1}\n".to_string())
+    );
+    assert!(
+        dir.join("engine").is_dir(),
+        "the engine lives in the data dir"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -2,8 +2,8 @@
 //!
 //! Values are written as MongoDB relaxed Extended JSON, e.g.
 //! `{"_id": {"$uuid": "0192f3a8-..."}, "n": 1}`. With `--data-dir <path>`
-//! every commit is durable in a WAL in that directory; without it,
-//! everything is lost on exit.
+//! every commit is durable in that directory (a WAL and a `fjall` Storage
+//! Engine); without it, everything is lost on exit.
 #![expect(
     clippy::print_stdout,
     clippy::print_stderr,
@@ -15,14 +15,13 @@ use std::path::PathBuf;
 
 use bson::{Binary, Bson, Document, spec::BinarySubtype};
 use psdb_core::{CollectionPath, FieldPath, FieldSchema, FieldType, IndexState, Node, Transaction};
+use psdb_storage::StorageEngine;
+use psdb_storage_fjall::FjallEngine;
 use psdb_storage_memory::MemoryEngine;
 use rustyline::DefaultEditor;
 use rustyline::error::ReadlineError;
 use serde_json::{Value, json};
 use uuid::Uuid;
-
-type MemNode = Node<MemoryEngine>;
-type Txn<'node> = Transaction<'node, MemoryEngine>;
 
 const HELP: &str = "\
 Namespaces and collections
@@ -77,13 +76,18 @@ fn main() {
             std::process::exit(2);
         }
     };
-    let (opened, mode) = match &data_dir {
-        Some(dir) => (
-            Node::open(dir, |_| Ok(MemoryEngine::new())),
-            format!("data in {}", dir.display()),
+    match &data_dir {
+        Some(dir) => run(
+            Node::open(dir, FjallEngine::open),
+            &format!("data in {}", dir.display()),
         ),
-        None => (Node::new(MemoryEngine::new()), "in-memory".to_string()),
-    };
+        None => run(Node::new(MemoryEngine::new()), "in-memory"),
+    }
+}
+
+/// The shell over the Node `opened`, whatever its engine; `mode` says
+/// where its data lives.
+fn run<E: StorageEngine>(opened: psdb_core::Result<Node<E>>, mode: &str) {
     let node = match opened {
         Ok(node) => node,
         Err(e) => {
@@ -91,7 +95,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let mut txn: Option<Txn<'_>> = None;
+    let mut txn: Option<Transaction<'_, E>> = None;
     let mut input = Input::open();
     if matches!(input, Input::Terminal(_)) {
         println!(
@@ -206,9 +210,9 @@ impl Input {
     }
 }
 
-fn execute<'node>(
-    node: &'node MemNode,
-    txn: &mut Option<Txn<'node>>,
+fn execute<'node, E: StorageEngine>(
+    node: &'node Node<E>,
+    txn: &mut Option<Transaction<'node, E>>,
     line: &str,
 ) -> Result<Outcome, String> {
     let (command, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
@@ -281,9 +285,9 @@ fn execute<'node>(
     Ok(Outcome::Continue)
 }
 
-fn insert<'node>(
-    node: &'node MemNode,
-    txn: &mut Option<Txn<'node>>,
+fn insert<'node, E: StorageEngine>(
+    node: &'node Node<E>,
+    txn: &mut Option<Transaction<'node, E>>,
     rest: &str,
 ) -> Result<(), String> {
     let (coll, args) = split_collection_path(rest)?;
@@ -294,9 +298,9 @@ fn insert<'node>(
     Ok(())
 }
 
-fn get<'node>(
-    node: &'node MemNode,
-    txn: &mut Option<Txn<'node>>,
+fn get<'node, E: StorageEngine>(
+    node: &'node Node<E>,
+    txn: &mut Option<Transaction<'node, E>>,
     rest: &str,
 ) -> Result<(), String> {
     let (coll, args) = split_collection_path(rest)?;
@@ -308,9 +312,9 @@ fn get<'node>(
     Ok(())
 }
 
-fn replace<'node>(
-    node: &'node MemNode,
-    txn: &mut Option<Txn<'node>>,
+fn replace<'node, E: StorageEngine>(
+    node: &'node Node<E>,
+    txn: &mut Option<Transaction<'node, E>>,
     rest: &str,
 ) -> Result<(), String> {
     let (coll, args) = split_collection_path(rest)?;
@@ -325,9 +329,9 @@ fn replace<'node>(
     Ok(())
 }
 
-fn delete<'node>(
-    node: &'node MemNode,
-    txn: &mut Option<Txn<'node>>,
+fn delete<'node, E: StorageEngine>(
+    node: &'node Node<E>,
+    txn: &mut Option<Transaction<'node, E>>,
     rest: &str,
 ) -> Result<(), String> {
     let (coll, args) = split_collection_path(rest)?;
@@ -341,9 +345,9 @@ fn delete<'node>(
     Ok(())
 }
 
-fn find<'node>(
-    node: &'node MemNode,
-    txn: &mut Option<Txn<'node>>,
+fn find<'node, E: StorageEngine>(
+    node: &'node Node<E>,
+    txn: &mut Option<Transaction<'node, E>>,
     rest: &str,
 ) -> Result<(), String> {
     let (coll, args) = split_collection_path(rest)?;
@@ -362,9 +366,9 @@ fn find<'node>(
     Ok(())
 }
 
-fn schema<'node>(
-    node: &'node MemNode,
-    txn: &mut Option<Txn<'node>>,
+fn schema<'node, E: StorageEngine>(
+    node: &'node Node<E>,
+    txn: &mut Option<Transaction<'node, E>>,
     rest: &str,
 ) -> Result<(), String> {
     let coll = collection_path(rest)?;
@@ -375,9 +379,9 @@ fn schema<'node>(
     Ok(())
 }
 
-fn set_type<'node>(
-    node: &'node MemNode,
-    txn: &mut Option<Txn<'node>>,
+fn set_type<'node, E: StorageEngine>(
+    node: &'node Node<E>,
+    txn: &mut Option<Transaction<'node, E>>,
     rest: &str,
 ) -> Result<(), String> {
     let (coll, args) = split_collection_path(rest)?;
@@ -392,9 +396,9 @@ fn set_type<'node>(
     with_txn(node, txn, |t| t.set_field_type(&coll, &path, field))
 }
 
-fn unset_type<'node>(
-    node: &'node MemNode,
-    txn: &mut Option<Txn<'node>>,
+fn unset_type<'node, E: StorageEngine>(
+    node: &'node Node<E>,
+    txn: &mut Option<Transaction<'node, E>>,
     rest: &str,
 ) -> Result<(), String> {
     let (coll, args) = split_collection_path(rest)?;
@@ -405,9 +409,9 @@ fn unset_type<'node>(
     with_txn(node, txn, |t| t.remove_field_type(&coll, &path))
 }
 
-fn indexes<'node>(
-    node: &'node MemNode,
-    txn: &mut Option<Txn<'node>>,
+fn indexes<'node, E: StorageEngine>(
+    node: &'node Node<E>,
+    txn: &mut Option<Transaction<'node, E>>,
     rest: &str,
 ) -> Result<(), String> {
     let coll = collection_path(rest)?;
@@ -422,9 +426,9 @@ fn indexes<'node>(
     Ok(())
 }
 
-fn create_index<'node>(
-    node: &'node MemNode,
-    txn: &mut Option<Txn<'node>>,
+fn create_index<'node, E: StorageEngine>(
+    node: &'node Node<E>,
+    txn: &mut Option<Transaction<'node, E>>,
     rest: &str,
 ) -> Result<(), String> {
     let (coll, args) = split_collection_path(rest)?;
@@ -442,9 +446,9 @@ fn create_index<'node>(
     .map_err(message)
 }
 
-fn drop_index<'node>(
-    node: &'node MemNode,
-    txn: &mut Option<Txn<'node>>,
+fn drop_index<'node, E: StorageEngine>(
+    node: &'node Node<E>,
+    txn: &mut Option<Transaction<'node, E>>,
     rest: &str,
 ) -> Result<(), String> {
     let (coll, args) = split_collection_path(rest)?;
@@ -457,10 +461,10 @@ fn drop_index<'node>(
 
 /// Run `work` in the open transaction, or in its own autocommit transaction
 /// if none is open.
-fn with_txn<'node, T>(
-    node: &'node MemNode,
-    txn: &mut Option<Txn<'node>>,
-    work: impl FnOnce(&mut Txn<'_>) -> psdb_core::Result<T>,
+fn with_txn<'node, E: StorageEngine, T>(
+    node: &'node Node<E>,
+    txn: &mut Option<Transaction<'node, E>>,
+    work: impl FnOnce(&mut Transaction<'_, E>) -> psdb_core::Result<T>,
 ) -> Result<T, String> {
     match txn {
         Some(open) => work(open),
