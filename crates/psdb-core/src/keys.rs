@@ -499,8 +499,9 @@ mod tests {
 
     #[test]
     fn a_logical_key_fits_the_engine_with_its_eight_timestamp_bytes() {
-        assert!(fits_engine(&vec![0; 65_535 - 8]));
-        assert!(!fits_engine(&vec![0; 65_535 - 7]));
+        let longest_logical = psdb_storage::MAX_KEY_BYTES - 8;
+        assert!(fits_engine(&vec![0; longest_logical]));
+        assert!(!fits_engine(&vec![0; longest_logical + 1]));
     }
 
     #[test]
