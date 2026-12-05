@@ -70,6 +70,10 @@ Tenants are not modelled; a tenant is a convention of Users holding Roles on a s
 The replaceable bottom layer: an ordered store of byte keys to byte values with atomic batched writes. It knows nothing about documents, versions or transactions.
 _Avoid_: Backend, driver, store
 
+**Persistent**:
+A Storage Engine is Persistent if what it has flushed survives a restart. Only a Persistent engine can be Checkpointed.
+_Avoid_: Durable (that is said of a Transaction)
+
 **Database Layer**:
 Everything above the Storage Engine that gives bytes meaning: documents, versions, transactions, durability and isolation.
 _Avoid_: Document Layer (Documents are one thing it manages, not all), engine (ambiguous with Storage Engine), core
@@ -174,7 +178,7 @@ Bringing the Storage Engine level with the WAL when a Node opens: replaying ever
 _Avoid_: Restore, repair
 
 **Checkpoint**:
-Making the Storage Engine durable up to a point, then cutting the WAL Records it no longer needs. The WAL remembers where it was cut, so Recovery can still tell an engine that is level with the WAL from one that is ahead of it.
+Flushing the Storage Engine up to a point, then cutting the WAL Records it no longer needs. The WAL remembers where it was cut, so Recovery can still tell an engine that is level with the WAL from one that is ahead of it.
 _Avoid_: Snapshot (that is what a Transaction reads), trim (when the whole step is meant), compaction
 
 **Durable**:

@@ -98,7 +98,7 @@ A single-threaded library with no network, no durability and no garbage collecti
 ## v0.4.6: Checkpoint
 
 - Explicit `Node::checkpoint()`: under the commit lock, flush the engine, then replace the WAL with a header recording `trimmed_up_to` (new file, sync, rename, directory sync); WAL format version bumps ([ADR 0015](./adr/0015-wal-is-the-authority-engine-may-lag.md))
-- Only an engine whose `is_durable()` is true may be checkpointed (the in-memory engine is not); in the simulator a flush raises the shortest prefix a crash may keep
+- Only an engine whose `is_persistent()` is true may be checkpointed (the in-memory engine is not); a failed engine flush or WAL replace poisons the Node; in the simulator a flush raises the shortest prefix a crash may keep
 - A poisoned Node refuses to Checkpoint; the CLI gains `checkpoint`
 - Running Checkpoints automatically waits for v0.6
 
