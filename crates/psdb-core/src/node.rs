@@ -593,15 +593,19 @@ impl<E: StorageEngine> Node<E> {
         let up_to = self.latest_visible_commit_ts();
         // After a failed fsync a later one may report success for data it
         // dropped, so neither flush nor trim may be tried again (ADR 0004).
-        let outcome = self
-            .engine
-            .flush()
-            .map_err(Error::Storage)
-            .and_then(|()| wal.trim(up_to).map_err(Error::Io));
-        if outcome.is_err() {
+        if let Err(cause) = Self::flush_then_trim(&self.engine, wal, up_to) {
             self.poisoned.store(true, Ordering::Relaxed);
+            return Err(cause);
         }
-        outcome.map(|()| up_to)
+        Ok(up_to)
+    }
+
+    /// Flush the engine, then cut the WAL up to `up_to`, which the engine
+    /// now holds.
+    fn flush_then_trim(engine: &E, wal: &mut Wal, up_to: u64) -> Result<()> {
+        engine.flush()?;
+        wal.trim(up_to)?;
+        Ok(())
     }
 
     /// Induces a panic while holding the commit lock to poison it for testing.
