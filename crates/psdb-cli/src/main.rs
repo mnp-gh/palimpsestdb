@@ -57,6 +57,7 @@ Transactions (without begin, every command commits on its own)
 
 Maintenance
   gc                           remove old versions no open transaction can read
+  checkpoint                   flush the engine and empty the WAL (needs --data-dir)
 
   help                         show this help
   quit                         exit (without --data-dir, all data is lost)";
@@ -278,6 +279,11 @@ fn execute<'node, E: StorageEngine>(
                 stats.collections_reclaimed,
                 stats.indexes_reclaimed
             );
+        }
+
+        "checkpoint" => {
+            let up_to = node.checkpoint().map_err(message)?;
+            println!("checkpointed up to commit {up_to}");
         }
 
         other => return Err(format!("unknown command {other:?}; type `help`")),
