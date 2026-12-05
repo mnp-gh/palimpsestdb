@@ -29,6 +29,7 @@ pub fn run_all<F: WalFile, O: FnMut() -> F>(make: impl Fn() -> O) {
     reading_does_not_move_appends(make());
     truncate_then_append(make());
     synced_bytes_survive_reopen(make());
+    replace_then_append(make());
 }
 
 fn created_empty<F: WalFile>(mut open: impl FnMut() -> F) {
@@ -79,4 +80,19 @@ fn synced_bytes_survive_reopen<F: WalFile>(mut open: impl FnMut() -> F) {
     file.sync_dir().unwrap();
     drop(file);
     assert_eq!(open().read_all().unwrap(), b"ab");
+}
+
+fn replace_then_append<F: WalFile>(mut open: impl FnMut() -> F) {
+    let mut file = open();
+    file.append(b"old").unwrap();
+    file.replace(b"ab").unwrap();
+    file.append(b"c").unwrap();
+    assert_eq!(
+        file.read_all().unwrap(),
+        b"abc",
+        "append writes after the new bytes"
+    );
+    file.sync().unwrap();
+    drop(file);
+    assert_eq!(open().read_all().unwrap(), b"abc");
 }
