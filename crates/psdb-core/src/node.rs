@@ -258,7 +258,8 @@ impl<E: StorageEngine> Node<E> {
     /// - [`Error::UnrecognisedWal`] if the WAL has the wrong magic number or
     ///   an unknown format version.
     /// - [`Error::Corruption`] for a damaged WAL, an engine that holds data
-    ///   without `applied_up_to`, or an engine ahead of the WAL.
+    ///   without `applied_up_to`, an engine ahead of the WAL, or an engine
+    ///   behind where a Checkpoint trimmed the WAL (it lost flushed data).
     /// - [`Error::Io`] if `wal` fails.
     ///
     /// None of these changes any WAL Record.
@@ -284,10 +285,16 @@ impl<E: StorageEngine> Node<E> {
         let wal = match wal {
             None => None,
             Some((wal, records)) => {
-                let wal_last = records.last().map_or(0, |r| r.commit_ts);
+                let wal_last = records.last().map_or(wal.trimmed_up_to, |r| r.commit_ts);
                 if last > wal_last {
                     return Err(Error::Corruption(format!(
-                        "the storage engine holds commits up to {last}, past the WAL's last Record {wal_last}"
+                        "the storage engine holds commits up to {last}, past the WAL's last commit {wal_last}"
+                    )));
+                }
+                if last < wal.trimmed_up_to {
+                    return Err(Error::Corruption(format!(
+                        "the storage engine holds commits up to {last}, but it had flushed up to {}, where the WAL was trimmed",
+                        wal.trimmed_up_to
                     )));
                 }
                 for record in records.iter().filter(|r| r.commit_ts > last) {
@@ -547,6 +554,58 @@ impl<E: StorageEngine> Node<E> {
     /// Those of [`Transaction::find`], then of [`Transaction::commit`].
     pub fn find(&self, collection: &CollectionPath, filter: &Document) -> Result<Vec<Document>> {
         self.run(|t| t.find(collection, filter)?.collect())
+    }
+
+    /// Checkpoint: flush the engine, then cut every WAL Record, so the WAL
+    /// stops growing and the next open replays nothing (ADR 0015). Returns
+    /// the newest commit cut, which the WAL records as `trimmed_up_to`.
+    ///
+    /// Commits wait until it finishes.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::CheckpointUnsupported`] if the Node has no WAL
+    ///   ([`new`](Self::new)) or its engine is not Persistent.
+    /// - [`Error::Poisoned`] if the Node is poisoned.
+    /// - [`Error::Storage`] if the engine flush fails, or [`Error::Io`] if
+    ///   replacing the WAL does. Either poisons the Node.
+    ///
+    /// Only a failed replace may change the WAL, leaving the old or the new
+    /// one.
+    ///
+    /// # Panics
+    ///
+    /// If one of the Node's locks is poisoned; see [`Node`](crate::Node#panics).
+    pub fn checkpoint(&self) -> Result<u64> {
+        let mut commit_state = self.commit_lock.lock().expect("lock poisoned");
+        let Some(wal) = &mut commit_state.wal else {
+            return Err(Error::CheckpointUnsupported);
+        };
+        if !self.engine.is_persistent() {
+            return Err(Error::CheckpointUnsupported);
+        }
+        // `trimmed_up_to` must never cover a commit that may not be Durable.
+        if self.poisoned.load(Ordering::Relaxed) {
+            return Err(Error::Poisoned);
+        }
+        // Every commit is Applied under the commit lock, so the engine holds
+        // every WAL Record.
+        let up_to = self.latest_visible_commit_ts();
+        // After a failed fsync a later one may report success for data it
+        // dropped, so neither flush nor trim may be tried again (ADR 0004).
+        if let Err(cause) = Self::flush_then_trim(&self.engine, wal, up_to) {
+            self.poisoned.store(true, Ordering::Relaxed);
+            return Err(cause);
+        }
+        Ok(up_to)
+    }
+
+    /// Flush the engine, then cut the WAL up to `up_to`, which the engine
+    /// now holds.
+    fn flush_then_trim(engine: &E, wal: &mut Wal, up_to: u64) -> Result<()> {
+        engine.flush()?;
+        wal.trim(up_to)?;
+        Ok(())
     }
 
     /// Induces a panic while holding the commit lock to poison it for testing.
