@@ -99,6 +99,10 @@ impl StorageEngine for FjallEngine {
     fn flush(&self) -> Result<()> {
         self.db.persist(PersistMode::SyncAll).map_err(storage_error)
     }
+
+    fn is_persistent(&self) -> bool {
+        true
+    }
 }
 
 /// An error for a key outside the contract's 1 to [`MAX_KEY_BYTES`] bytes,

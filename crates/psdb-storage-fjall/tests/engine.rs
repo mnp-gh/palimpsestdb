@@ -31,6 +31,11 @@ fn passes_conformance_suite() {
 }
 
 #[test]
+fn is_persistent() {
+    assert!(FjallEngine::open(&fresh_dir()).unwrap().is_persistent());
+}
+
+#[test]
 fn passes_reopen_suite() {
     conformance::run_reopen(|| {
         let dir = fresh_dir();
