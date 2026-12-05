@@ -75,10 +75,12 @@ impl SimDisk {
         self.lock().power_loss(keep_unsynced);
     }
 
-    /// Cut the power during an operation (append, sync, truncate or
-    /// directory sync) after `ops` more of them succeed, as in
-    /// [`power_loss`](Self::power_loss). An append that crashes still
-    /// counts its bytes as appended, so they may be kept torn.
+    /// Cut the power during an operation (append, sync, truncate,
+    /// directory sync, or either half of a replace) after `ops` more of
+    /// them succeed, as in [`power_loss`](Self::power_loss). An append that
+    /// crashes still counts its bytes as appended, so they may be kept
+    /// torn. A replace counts as two operations: a crash in the first keeps
+    /// the old file, in the second the new one.
     pub fn crash_after(&self, ops: usize, keep_unsynced: usize) {
         self.lock().crash = Some((ops, keep_unsynced));
     }
@@ -203,6 +205,17 @@ impl WalFile for SimWalFile {
         state.entry_durable = true;
         Ok(())
     }
+
+    fn replace(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let mut state = self.live()?;
+        // Before the rename: a crash keeps the old file.
+        state.tick()?;
+        state.data = bytes.to_vec();
+        state.durable = bytes.to_vec();
+        state.entry_durable = true;
+        // After the rename: a crash keeps the new one.
+        state.tick()
+    }
 }
 
 #[cfg(test)]
@@ -250,6 +263,17 @@ mod tests {
         assert!(file.sync().is_err());
         disk.power_loss(0);
         assert_eq!(disk.contents(), b"");
+    }
+
+    #[test]
+    fn a_crash_during_replace_keeps_the_old_or_the_new_file() {
+        for (ops, expected) in [(0, &b"old"[..]), (1, b"new")] {
+            let disk = SimDisk::new();
+            disk.set_contents(b"old".to_vec());
+            disk.crash_after(ops, 0);
+            assert!(disk.file().replace(b"new").is_err());
+            assert_eq!(disk.contents(), expected, "crash after {ops} ops");
+        }
     }
 
     #[test]

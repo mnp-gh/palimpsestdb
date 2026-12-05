@@ -26,12 +26,17 @@ use std::path::{Path, PathBuf};
 /// 4. **Directory sync.** Once [`sync_dir`](Self::sync_dir) returns `Ok`,
 ///    the file's directory entry survives power loss. Until then a newly
 ///    created file may vanish.
-/// 5. **No retries.** After any error, the state on disk is unknown.
+/// 5. **Atomic replace.** Once [`replace`](Self::replace) returns `Ok`,
+///    the file holds exactly the new bytes, durably, and appends go after
+///    them. If it fails or the power is lost partway, the file holds
+///    either its old contents (as rule 3 leaves them) or the new ones,
+///    never a mix.
+/// 6. **No retries.** After any error, the state on disk is unknown.
 ///
 /// # Errors
 ///
 /// Every method returns the [`io::Error`] the medium reports, after which
-/// rule 5 holds.
+/// rule 6 holds.
 pub trait WalFile: Send {
     /// The whole file.
     ///
@@ -67,6 +72,13 @@ pub trait WalFile: Send {
     ///
     /// See [the trait's](WalFile#errors).
     fn sync_dir(&mut self) -> io::Result<()>;
+
+    /// Replace the whole file with `bytes`.
+    ///
+    /// # Errors
+    ///
+    /// See [the trait's](WalFile#errors).
+    fn replace(&mut self, bytes: &[u8]) -> io::Result<()>;
 }
 
 /// The WAL file `wal` in a directory on the real filesystem, locked so
@@ -104,20 +116,27 @@ impl OsWalFile {
             };
             sync_dir(parent)?;
         }
-        let file = OpenOptions::new()
-            .read(true)
-            .append(true)
-            .create(true)
-            .open(dir.join("wal"))?;
-        file.try_lock().map_err(|e| match e {
-            fs::TryLockError::WouldBlock => io::Error::new(
-                io::ErrorKind::WouldBlock,
-                format!("{} is already open in another Node", dir.display()),
-            ),
-            fs::TryLockError::Error(e) => e,
-        })?;
+        let file = open_locked(&dir.join("wal"))?;
         Ok(Self { file, dir })
     }
+}
+
+/// Open the file at `path` for reading and appending, creating it if
+/// needed, and lock it.
+fn open_locked(path: &Path) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(path)?;
+    file.try_lock().map_err(|e| match e {
+        fs::TryLockError::WouldBlock => io::Error::new(
+            io::ErrorKind::WouldBlock,
+            format!("{} is already open in another Node", path.display()),
+        ),
+        fs::TryLockError::Error(e) => e,
+    })?;
+    Ok(file)
 }
 
 impl WalFile for OsWalFile {
@@ -144,6 +163,22 @@ impl WalFile for OsWalFile {
 
     fn sync_dir(&mut self) -> io::Result<()> {
         sync_dir(&self.dir)
+    }
+
+    /// Write `bytes` to `wal.new`, sync it, rename it over `wal` and sync
+    /// the directory. The new file is locked before the rename, so no other
+    /// Node can open the WAL between the rename and this handle moving to it.
+    fn replace(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let new = self.dir.join("wal.new");
+        let mut file = open_locked(&new)?;
+        // Left over from a crash during an earlier replace.
+        file.set_len(0)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        fs::rename(&new, self.dir.join("wal"))?;
+        sync_dir(&self.dir)?;
+        self.file = file;
+        Ok(())
     }
 }
 
@@ -178,5 +213,23 @@ mod tests {
             move || OsWalFile::open(&dir).unwrap()
         });
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn replace_keeps_the_wal_locked_and_overwrites_a_leftover_new_file() {
+        let dir = std::env::temp_dir().join(format!("psdb-wal-replace-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("wal.new"), b"left by a crash").unwrap();
+        let mut file = OsWalFile::open(&dir).unwrap();
+        file.replace(b"ab").unwrap();
+        assert_eq!(fs::read(dir.join("wal")).unwrap(), b"ab");
+        assert!(!dir.join("wal.new").exists());
+        assert_eq!(
+            OsWalFile::open(&dir).err().map(|e| e.kind()),
+            Some(io::ErrorKind::WouldBlock)
+        );
+        drop(file);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
