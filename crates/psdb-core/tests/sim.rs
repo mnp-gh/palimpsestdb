@@ -303,12 +303,13 @@ struct Log {
 type Engine = Arc<LoggedEngine>;
 
 impl LoggedEngine {
-    /// The engine a crash leaves: the flushed batches written to this one,
-    /// then `pick` picks how many of the rest. What survived is on disk, so
-    /// the new engine starts flushed.
+    /// The engine a crash leaves: every flushed batch, then `pick` decides
+    /// how many of the unflushed ones survive too. Whatever survived is on
+    /// disk, so the new engine starts out flushed.
     fn crashed(&self, pick: usize) -> Engine {
         let log = self.log.lock().unwrap();
-        let keep = log.flushed + pick % (log.batches.len() - log.flushed + 1);
+        let unflushed = log.batches.len() - log.flushed;
+        let keep = log.flushed + pick % (unflushed + 1);
         let engine = Engine::default();
         for batch in log.batches.iter().take(keep) {
             engine.write_batch(batch.clone()).unwrap();

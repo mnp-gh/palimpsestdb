@@ -147,7 +147,7 @@ impl Wal {
             let record = decode_body(body)?;
             if record.commit_ts <= last_ts {
                 return Err(Error::Corruption(format!(
-                    "WAL record at byte {pos} has Commit Timestamp {}, not greater than {last_ts}, the previous record's or the WAL's trimmed_up_to",
+                    "WAL record at byte {pos} has Commit Timestamp {}, not above {last_ts} (the previous record's, or where the WAL was trimmed)",
                     record.commit_ts
                 )));
             }
