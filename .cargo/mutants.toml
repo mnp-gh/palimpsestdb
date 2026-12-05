@@ -3,9 +3,10 @@
 # Each exclusion says why no test should catch it.
 
 exclude_globs = [
-    # The conformance suites' own random-input generators: mutating one
-    # weakens a test, it changes no behaviour of the code under test.
+    # The conformance suites: mutating one weakens a test, it changes no
+    # behaviour of the code under test.
     "crates/psdb-storage/src/conformance.rs",
+    "crates/psdb-core/src/wal/conformance.rs",
 ]
 
 exclude_re = [
