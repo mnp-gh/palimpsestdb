@@ -117,11 +117,19 @@ impl MemoryScan<'_> {
 mod tests {
     use std::sync::Arc;
 
+    use psdb_storage::StorageEngine;
+
     use super::MemoryEngine;
 
     #[test]
     fn passes_conformance_suite() {
         psdb_storage::conformance::run_all(MemoryEngine::new);
+    }
+
+    #[test]
+    fn is_not_persistent() {
+        assert!(!MemoryEngine::new().is_persistent());
+        assert!(!Arc::new(MemoryEngine::new()).is_persistent());
     }
 
     #[test]

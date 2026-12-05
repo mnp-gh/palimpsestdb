@@ -211,7 +211,7 @@ pub type Result<T> = std::result::Result<T, StorageError>;
 /// 5. **Durability is optional.** `write_batch` need not reach disk;
 ///    durability comes from the Database Layer's WAL (ADR 0004).
 ///    [`flush`](Self::flush) makes everything written so far durable, if the
-///    engine is persistent at all.
+///    engine is Persistent at all ([`is_persistent`](Self::is_persistent)).
 /// 6. **Key length.** Callers write only keys of 1 to [`MAX_KEY_BYTES`]
 ///    bytes; an engine may fail or panic on others.
 ///
@@ -266,6 +266,14 @@ pub trait StorageEngine: Send + Sync {
     ///
     /// See [the trait's](StorageEngine#errors).
     fn flush(&self) -> Result<()>;
+
+    /// Whether what [`flush`](Self::flush) made durable survives a
+    /// restart. Only a Persistent engine may be Checkpointed: trimming the
+    /// WAL behind one that forgets would lose every trimmed commit
+    /// (ADR 0015).
+    fn is_persistent(&self) -> bool {
+        false
+    }
 }
 
 /// A shared engine, so a test can reopen a Node over the engine a dropped
@@ -292,5 +300,9 @@ impl<E: StorageEngine + ?Sized> StorageEngine for std::sync::Arc<E> {
 
     fn flush(&self) -> Result<()> {
         (**self).flush()
+    }
+
+    fn is_persistent(&self) -> bool {
+        (**self).is_persistent()
     }
 }
