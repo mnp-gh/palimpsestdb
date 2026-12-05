@@ -1,9 +1,9 @@
 //! Deterministic simulator: one thread interleaves steps of many
-//! Transactions, an Index build and Garbage Collection passes over a
-//! `SimDisk`, crashing at random, and checks after every step that
+//! Transactions, an Index build, Garbage Collection passes and Checkpoints
+//! over a `SimDisk`, crashing at random, and checks after every step that
 //! Snapshots never change, Indexes agree with their Documents, and Recovery
 //! keeps every acknowledged commit. A crash also keeps only a random prefix
-//! of the engine's batches (ADR 0015).
+//! of the engine's batches, at least those flushed (ADR 0015).
 #![expect(clippy::unwrap_used, reason = "test code: a failure should panic")]
 
 mod common;
@@ -41,6 +41,7 @@ enum Action {
     DropIndex,
     StartGc,
     GcStep,
+    Checkpoint,
     /// Cut the power between steps, keeping this many unsynced bytes.
     Crash(usize),
     /// Cut the power during the WAL operation after this many more succeed.
@@ -66,6 +67,7 @@ fn action() -> impl Strategy<Value = Action> {
         1 => Just(Action::DropIndex),
         2 => Just(Action::StartGc),
         6 => Just(Action::GcStep),
+        2 => Just(Action::Checkpoint),
         1 => keep.clone().prop_map(Action::Crash),
         1 => (0..6usize, keep).prop_map(|(ops, k)| Action::CrashLater(ops, k)),
     ]
@@ -281,24 +283,37 @@ impl IdCounters {
     }
 }
 
-/// A `MemoryEngine` that logs every batch, so a crash can keep any prefix
-/// of them.
+/// A Persistent `MemoryEngine` that logs every batch, so a crash can keep
+/// any prefix of them that holds every flushed batch.
 #[derive(Default)]
 struct LoggedEngine {
     engine: MemoryEngine,
-    log: Mutex<Vec<WriteBatch>>,
+    log: Mutex<Log>,
+}
+
+#[derive(Default)]
+struct Log {
+    batches: Vec<WriteBatch>,
+    /// How many batches were written when the engine last flushed: the
+    /// shortest prefix a crash may keep.
+    flushed: usize,
 }
 
 /// Shared, so the engine outlives the Node a crash drops.
 type Engine = Arc<LoggedEngine>;
 
 impl LoggedEngine {
-    /// The engine a crash leaves: the first `keep` batches written to this one.
-    fn crashed(&self, keep: usize) -> Engine {
+    /// The engine a crash leaves: the flushed batches written to this one,
+    /// then `pick` picks how many of the rest. What survived is on disk, so
+    /// the new engine starts flushed.
+    fn crashed(&self, pick: usize) -> Engine {
+        let log = self.log.lock().unwrap();
+        let keep = log.flushed + pick % (log.batches.len() - log.flushed + 1);
         let engine = Engine::default();
-        for batch in self.log.lock().unwrap().iter().take(keep) {
+        for batch in log.batches.iter().take(keep) {
             engine.write_batch(batch.clone()).unwrap();
         }
+        engine.flush().unwrap();
         engine
     }
 }
@@ -318,12 +333,18 @@ impl StorageEngine for LoggedEngine {
         // Held across the write, so the log keeps the engine's batch order.
         let mut log = self.log.lock().unwrap();
         self.engine.write_batch(batch.clone())?;
-        log.push(batch);
+        log.batches.push(batch);
         Ok(())
     }
 
     fn flush(&self) -> psdb_storage::Result<()> {
+        let mut log = self.log.lock().unwrap();
+        log.flushed = log.batches.len();
         Ok(())
+    }
+
+    fn is_persistent(&self) -> bool {
+        true
     }
 }
 
@@ -454,6 +475,17 @@ fn run(
                     gc = None;
                 }
             }
+            Action::Checkpoint => match node.checkpoint() {
+                Ok(_) => {}
+                // Only a scheduled crash makes the WAL replace fail.
+                Err(Error::Io(_)) => {
+                    return Ok(Stop::Crashed {
+                        in_flight: None,
+                        ready_survives: ready,
+                    });
+                }
+                Err(e) => return crash_or_fail("checkpoint", &e),
+            },
             Action::Crash(keep) => {
                 disk.power_loss(keep);
                 return Ok(Stop::Crashed {
@@ -557,12 +589,13 @@ fn simulate(actions: Vec<Action>, seed: u64) -> Result<usize, TestCaseError> {
         ready_survives,
     } = run(&node, &disk, &mut actions, &mut model)?
     {
-        drop(node);
         lag = lag
             .wrapping_mul(6_364_136_223_846_793_005)
             .wrapping_add(1_442_695_040_888_963_407);
-        let written = engine.log.lock().unwrap().len();
-        engine = engine.crashed((lag >> 33) as usize % (written + 1));
+        // Before the drop, whose flush a crashed process would never run.
+        let crashed = engine.crashed((lag >> 33) as usize);
+        drop(node);
+        engine = crashed;
         node = open(&engine, &disk, &counters);
         let indexes = node.list_indexes(&orders).unwrap();
         prop_assert!(
