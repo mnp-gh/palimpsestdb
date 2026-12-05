@@ -61,7 +61,7 @@ So everything a Collection owns sits under one prefix, `namespace_id ‖ collect
 
 ## Flows
 
-**Opening.** `Node::open(dir, open_engine)` owns the Data Directory's layout: it opens the WAL file `dir/wal` and locks it, so a second Node on the same directory fails to open, and only then calls `open_engine` with `dir/engine`, so a second Node never touches the engine. Dropping a Node flushes the engine, best effort. `Wal::open` reads every record, truncates a torn one at the end, and fsyncs the file, so no record it returns can be lost to a later power cut. `Node::open_with` reads the engine's `applied_up_to` (0 for an empty engine) and writes each record above it into the engine with `mvcc::commit_batch`, then fills the Catalog cache from the engine, and the last record's Commit Timestamp becomes the next Snapshot (ADR 0015). An engine ahead of the WAL, or one that holds data without `applied_up_to`, is Corruption. `Node::new` skips the WAL and keeps nothing durable; it resumes from the engine's `applied_up_to`.
+**Opening.** `Node::open(dir, open_engine)` owns the Data Directory's layout: it opens the WAL file `dir/wal` and locks it, so a second Node on the same directory fails to open, and only then calls `open_engine` with `dir/engine`, so a second Node never touches the engine. Dropping a Node flushes the engine, best effort. `Wal::open` reads every record, truncates a torn one at the end, and fsyncs the file, so no record it returns can be lost to a later power cut. `Node::open_with` reads the engine's `applied_up_to` (0 for an empty engine) and writes each record above it into the engine with `mvcc::commit_batch`, then fills the Catalog cache from the engine, and the last record's Commit Timestamp (or the header's `trimmed_up_to`, if the WAL holds no record) becomes the next Snapshot (ADR 0015). An engine ahead of the WAL, behind its `trimmed_up_to`, or holding data without `applied_up_to`, is Corruption. `Node::new` skips the WAL and keeps nothing durable; it resumes from the engine's `applied_up_to`.
 
 **Beginning** (`Node::begin_transaction`) never takes the commit lock. Under the Snapshot registry's own lock it loads `latest_visible_commit_ts` and registers that Snapshot; dropping the Transaction unregisters it. `Node::horizon` reads the oldest registered Snapshot under the same lock, so no Snapshot registers below a Horizon already handed out.
 
@@ -99,6 +99,8 @@ On open, Recovery writes a Tombstone on every Index still Building, in one commi
 
 The same scan reclaims dropped Namespaces, Collections and Indexes. The Catalog sorts before all data, so dead IDs are known before the scan reaches it. Deleting the Tombstone of a Namespace or Collection entry makes the ID in the Version before it dead; deleting an Index Catalog entry's Tombstone makes that Index dead. Every key under a dead ID is then deleted whatever its timestamp, as is every Version of a dead Namespace's Collection entries and a dead Collection's Index Catalog entries. Catalog deletes are held back and written after the data, in one batch, so a crash never loses the Tombstone that marks data dead. Last, it drops those reclaimed entries from the Catalog cache and purges the cache's Tombstones at or below the Horizon.
 
+**A Checkpoint** (`Node::checkpoint`) takes the commit lock, so every Durable commit is Applied, then calls the engine's `flush` and `Wal::trim`, which replaces the WAL file with a header recording `trimmed_up_to`: written to `wal.new`, synced, renamed over `wal`, directory synced (`WalFile::replace`). Only a Node with a WAL over an engine whose `is_persistent()` is true may Checkpoint. A failure in either step poisons the Node like a commit whose outcome is unknown, and a poisoned Node refuses to Checkpoint, so `trimmed_up_to` never covers a commit that may not be Durable (ADR 0015).
+
 ## Invariants
 
 - **Versions are never changed in place.** A write adds a Version, and a delete adds a tombstone. Garbage Collection only deletes Versions no Snapshot at or after the Horizon can read.
@@ -125,7 +127,7 @@ The same scan reclaims dropped Namespaces, Collections and Indexes. The Catalog 
   - `model`: a property test against a plain map
   - `gc`: Garbage Collection keeps what open Snapshots read
   - `threads`: the Snapshot registry and Horizon, and a stress test on real threads
-  - `sim`: a deterministic simulator. One thread interleaves single calls on several Transactions, one-Document Index build chunks, Garbage Collection batches and power losses on `SimDisk`, with seeded `IdGenerator`; after every step every open Snapshot must read what a model says, through a scan and through a Ready Index, and Recovery must keep every acknowledged commit
+  - `sim`: a deterministic simulator. One thread interleaves single calls on several Transactions, one-Document Index build chunks, Garbage Collection batches, Checkpoints and power losses on `SimDisk` (an engine crash keeps every flushed batch and a random number of the rest), with seeded `IdGenerator`; after every step every open Snapshot must read what a model says, through a scan and through a Ready Index, and Recovery must keep every acknowledged commit
 
 ## Keeping this current
 
