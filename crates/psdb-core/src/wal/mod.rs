@@ -5,6 +5,7 @@
 //!
 //! ```text
 //! header := magic (8 bytes) ‖ format version (u32) ‖ trimmed_up_to (u64)
+//!           ‖ CRC32C of the header's first 20 bytes (u32)
 //! record := body length (u32) ‖ CRC32C of body (u32) ‖ body
 //! body   := Commit Timestamp (u64) ‖ write count (u32) ‖ write*
 //! write  := key length (u32) ‖ key ‖ 0x00                         (tombstone)
@@ -46,7 +47,8 @@ use crate::transaction::{Write, WriteSet};
 
 const MAGIC: [u8; 8] = *b"PSDBWAL\0";
 const FORMAT_VERSION: u32 = 2;
-const HEADER_LEN: usize = MAGIC.len() + 4 + 8;
+/// Magic, format version, `trimmed_up_to` and their CRC32C.
+const HEADER_LEN: usize = MAGIC.len() + 4 + 8 + 4;
 /// Length and CRC32C.
 const FRAME_LEN: usize = 8;
 /// Commit Timestamp and write count.
@@ -84,6 +86,8 @@ impl Wal {
     ///   reinitialised. Any other short file is refused.
     /// - A wrong magic number or format version is refused and the file is
     ///   left untouched.
+    /// - A header whose CRC32C does not match is corruption, and the file
+    ///   is left untouched.
     /// - A bad record with no valid record after it is a torn write and is
     ///   truncated. A bad record followed by a valid one is corruption, and
     ///   open refuses rather than drop acknowledged commits.
@@ -127,6 +131,12 @@ impl Wal {
             )));
         }
 
+        let (checked, crc) = bytes[..HEADER_LEN].split_at(HEADER_LEN - 4);
+        if crc32c::crc32c(checked) != read_u32(crc) {
+            return Err(Error::Corruption(
+                "damaged WAL header (CRC32C mismatch)".into(),
+            ));
+        }
         let trimmed_up_to = read_u64(&bytes[MAGIC.len() + 4..]);
 
         let mut records = Vec::new();
@@ -197,6 +207,8 @@ fn header(trimmed_up_to: u64) -> Vec<u8> {
     let mut out = MAGIC.to_vec();
     out.extend_from_slice(&FORMAT_VERSION.to_be_bytes());
     out.extend_from_slice(&trimmed_up_to.to_be_bytes());
+    let crc = crc32c::crc32c(&out);
+    out.extend_from_slice(&crc.to_be_bytes());
     out
 }
 
@@ -406,6 +418,17 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_header_is_corruption_and_left_untouched() {
+        // A flipped bit raises trimmed_up_to from 0 to 1.
+        let mut damaged = header(0);
+        damaged[MAGIC.len() + 4 + 7] ^= 1;
+        let disk = SimDisk::new();
+        disk.set_contents(damaged.clone());
+        assert!(matches!(open(&disk), Err(Error::Corruption(_))));
+        assert_eq!(disk.contents(), damaged);
+    }
+
+    #[test]
     fn a_record_not_above_trimmed_up_to_is_corruption() {
         for (ts, ok) in [(5, false), (6, true)] {
             let disk = SimDisk::new();
@@ -497,8 +520,8 @@ mod tests {
         let mut wrong_magic = b"NOTAWAL!".to_vec();
         wrong_magic.extend_from_slice(&FORMAT_VERSION.to_be_bytes());
         wrong_magic.extend_from_slice(b"someone else's data");
-        let older = [&MAGIC[..], &1u32.to_be_bytes(), &[0; 8]].concat();
-        let newer = [&MAGIC[..], &(FORMAT_VERSION + 1).to_be_bytes(), &[0; 8]].concat();
+        let older = [&MAGIC[..], &1u32.to_be_bytes(), &[0; 12]].concat();
+        let newer = [&MAGIC[..], &(FORMAT_VERSION + 1).to_be_bytes(), &[0; 12]].concat();
         for bytes in [wrong_magic, older, newer] {
             let disk = SimDisk::new();
             disk.set_contents(bytes.clone());
@@ -543,6 +566,7 @@ mod tests {
             &b"PSDBWAL\0"[..],               // magic
             &[0, 0, 0, 2],                   // format version 2
             &[0, 0, 0, 0, 0, 0, 0x01, 0x02], // trimmed_up_to 258
+            &[0xB8, 0x1B, 0x6D, 0xB7],       // CRC32C of the above
         ]
         .concat();
         assert_eq!(header(258), trimmed_header);
