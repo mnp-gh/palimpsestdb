@@ -10,12 +10,12 @@
 //!
 //! An Index entry's logical key is `namespace_id ‖ collection_id ‖ 0x00 ‖
 //! index_id ‖ component ‖ document_id`, inside its Collection's range but
-//! below every Document, where the component encodes the Document's value in the
-//! indexed field (see [`crate::keys`]). A unique Index leaves the Document
-//! ID out, so two Transactions writing the same value write the same key
-//! and the second to commit gets a Write Conflict; null and missing keep
-//! it, because they never collide. The value of every entry is the encoded
-//! Document ID, so a lookup can fetch the Document.
+//! below every Document, where the component encodes the Document's value
+//! in the indexed field (see [`crate::keys`]). A unique Index leaves the
+//! Document ID out, so two Transactions writing the same value write the
+//! same key and the second to commit gets a Write Conflict; null and
+//! missing keep it, because they never collide. The value of every entry
+//! is the encoded Document ID, so a lookup can fetch the Document.
 //!
 //! Entries point to Document IDs, never to where a Version is stored, so a
 //! write that leaves the indexed value unchanged writes nothing to the
@@ -252,7 +252,8 @@ fn bounds(base: &[u8], ty: FieldType, op: CompareOp, value: &Bson) -> Option<Key
         _ => return None,
     };
     let at = |bytes: &[u8]| [base, bytes].concat();
-    // Every key whose component starts with `comp`, then the whole type.
+    // A prefix even for an exact match: a non-unique entry's key goes on
+    // past the component with the Document ID.
     let exact = KeyRange::prefix(&at(&comp));
     let whole_type = KeyRange::prefix(&at(&[keys::type_tag(&comp)]));
     let end = |r: KeyRange| r.end.expect("keys under a prefix have an upper bound");
@@ -360,7 +361,7 @@ impl<E: StorageEngine> Transaction<'_, E> {
 
     /// Drop the Index on a field: a Tombstone on its Catalog entry
     /// (ADR 0014). Its entries become unreachable and stay behind until
-    /// garbage collection reclaims them.
+    /// Garbage Collection reclaims them.
     ///
     /// # Errors
     ///
@@ -582,7 +583,7 @@ impl<E: StorageEngine> IndexBuild<'_, E> {
         outcome
     }
 
-    /// Index the next chunk of Documents; true if Documents remain.
+    /// True if Documents remain after this chunk.
     fn index_next_chunk(&mut self, commit_state: &mut CommitState) -> Result<bool> {
         let node = self.node;
         let (_, entry, index) = self.live_entry()?;
@@ -590,8 +591,6 @@ impl<E: StorageEngine> IndexBuild<'_, E> {
         let prefix_len = entry.prefix().len();
         let mut docs = Vec::new();
         let mut docs_bytes = 0;
-        // The first Document of the next chunk, if this one filled up
-        // before the Collection ended.
         let mut next_chunk_start = None;
         // A fresh iterator per chunk: one kept open across chunks could
         // yield a Version a writer replaced between them (ADR 0018).
