@@ -306,7 +306,7 @@ fn a_checkpoint_trims_the_wal_and_reopens_where_it_left_off() {
     assert_eq!(txn.commit().unwrap(), 4);
     drop(node);
 
-    // An engine missing commits the WAL no longer holds lost flushed data.
+    // A fresh engine lacks the commits the WAL trimmed.
     assert!(matches!(
         open_shared(&Arc::new(PersistentMemory::default()), &disk),
         Err(Error::Corruption(_))

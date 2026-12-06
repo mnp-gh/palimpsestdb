@@ -600,8 +600,6 @@ impl<E: StorageEngine> Node<E> {
         Ok(up_to)
     }
 
-    /// Flush the engine, then cut the WAL up to `up_to`, which the engine
-    /// now holds.
     fn flush_then_trim(engine: &E, wal: &mut Wal, up_to: u64) -> Result<()> {
         engine.flush()?;
         wal.trim(up_to)?;

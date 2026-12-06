@@ -151,10 +151,8 @@ impl Wal {
     }
 }
 
-/// Whether `bytes` is a WAL cut off while being created: part of a fresh
-/// header, or only zeros (a filesystem may keep the size of an unsynced
-/// write but not its data). The header is synced before any record is
-/// appended, so no commit was acknowledged.
+/// See [`Wal::open`]. The header is synced before any record is appended,
+/// so such a file never held an acknowledged commit.
 fn cut_off_while_created(bytes: &[u8]) -> bool {
     (bytes.len() < HEADER_LEN && encode_header(0).starts_with(bytes))
         || (bytes.len() <= HEADER_LEN && bytes.iter().all(|&b| b == 0))
