@@ -1,8 +1,8 @@
 //! Order-preserving key encoding (ADR 0008).
 //!
 //! A **logical key** names one thing that has Versions: a Document, an
-//! Index entry, or a Catalog entry. A **physical key** is a logical key plus an inverted
-//! Commit Timestamp, so the newest Version of a key sorts first.
+//! Index entry, or a Catalog entry. A **physical key** is a logical key plus
+//! an inverted Commit Timestamp, so the newest Version of a key sorts first.
 
 use bson::Bson;
 use psdb_storage::KeyRange;
@@ -60,7 +60,6 @@ pub(crate) fn is_system_key(logical: &[u8]) -> bool {
     logical.starts_with(&SYSTEM_NAMESPACE.to_be_bytes())
 }
 
-/// Whether `logical` is a Namespace entry.
 pub(crate) fn is_namespace_entry(logical: &[u8]) -> bool {
     logical.starts_with(&namespaces_prefix())
 }
