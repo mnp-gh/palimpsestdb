@@ -95,14 +95,9 @@ impl Wal {
     ///   or `trimmed_up_to` for the first, is corruption.
     pub(crate) fn open(mut file: Box<dyn WalFile>) -> Result<(Self, Vec<Record>)> {
         let bytes = file.read_all()?;
-        let header = header(0);
-        // The header is synced before any record is appended, so a header
-        // that never fully reached disk means no commit was acknowledged.
-        let cut_off = (bytes.len() < HEADER_LEN && header.starts_with(&bytes))
-            || (bytes.len() <= HEADER_LEN && bytes.iter().all(|&b| b == 0));
-        if cut_off {
+        if cut_off_while_created(&bytes) {
             file.truncate(0)?;
-            file.append(&header)?;
+            file.append(&encode_header(0))?;
             file.sync()?;
             file.sync_dir()?;
             return Ok((
@@ -113,57 +108,10 @@ impl Wal {
                 Vec::new(),
             ));
         }
-        if bytes.len() < HEADER_LEN {
-            return Err(Error::UnrecognisedWal(format!(
-                "{} bytes long, shorter than a WAL header",
-                bytes.len()
-            )));
-        }
-        if bytes[..MAGIC.len()] != MAGIC {
-            return Err(Error::UnrecognisedWal(
-                "not a PalimpsestDB WAL (wrong magic number)".into(),
-            ));
-        }
-        let version = read_u32(&bytes[MAGIC.len()..]);
-        if version != FORMAT_VERSION {
-            return Err(Error::UnrecognisedWal(format!(
-                "format version {version}; this build reads version {FORMAT_VERSION}"
-            )));
-        }
-
-        let (checked, crc) = bytes[..HEADER_LEN].split_at(HEADER_LEN - 4);
-        if crc32c::crc32c(checked) != read_u32(crc) {
-            return Err(Error::Corruption(
-                "damaged WAL header (CRC32C mismatch)".into(),
-            ));
-        }
-        let trimmed_up_to = read_u64(&bytes[MAGIC.len() + 4..]);
-
-        let mut records = Vec::new();
-        let mut last_ts = trimmed_up_to;
-        let mut pos = HEADER_LEN;
-        while pos < bytes.len() {
-            let Some(body) = body_at(&bytes, pos) else {
-                // Every commit is synced before the next is appended, so a
-                // torn write is always the last record.
-                if intact_record_after(&bytes, pos, last_ts) {
-                    return Err(Error::Corruption(format!(
-                        "bad WAL record at byte {pos} is followed by valid records"
-                    )));
-                }
-                file.truncate(pos as u64)?;
-                break;
-            };
-            let record = decode_body(body)?;
-            if record.commit_ts <= last_ts {
-                return Err(Error::Corruption(format!(
-                    "WAL record at byte {pos} has Commit Timestamp {}, not above {last_ts} (the previous record's, or where the WAL was trimmed)",
-                    record.commit_ts
-                )));
-            }
-            last_ts = record.commit_ts;
-            records.push(record);
-            pos += FRAME_LEN + body.len();
+        let trimmed_up_to = decode_header(&bytes)?;
+        let (records, valid_len) = decode_records(&bytes, trimmed_up_to)?;
+        if valid_len < bytes.len() {
+            file.truncate(valid_len as u64)?;
         }
         // A record may have been written by a run that crashed before
         // syncing it. Sync before replaying, so the Node never serves a
@@ -197,13 +145,22 @@ impl Wal {
     /// On error the WAL is the old or the new one, and must not be used
     /// again.
     pub(crate) fn trim(&mut self, up_to: u64) -> std::io::Result<()> {
-        self.file.replace(&header(up_to))?;
+        self.file.replace(&encode_header(up_to))?;
         self.trimmed_up_to = up_to;
         Ok(())
     }
 }
 
-fn header(trimmed_up_to: u64) -> Vec<u8> {
+/// Whether `bytes` is a WAL cut off while being created: part of a fresh
+/// header, or only zeros (a filesystem may keep the size of an unsynced
+/// write but not its data). The header is synced before any record is
+/// appended, so no commit was acknowledged.
+fn cut_off_while_created(bytes: &[u8]) -> bool {
+    (bytes.len() < HEADER_LEN && encode_header(0).starts_with(bytes))
+        || (bytes.len() <= HEADER_LEN && bytes.iter().all(|&b| b == 0))
+}
+
+fn encode_header(trimmed_up_to: u64) -> Vec<u8> {
     let mut out = MAGIC.to_vec();
     out.extend_from_slice(&FORMAT_VERSION.to_be_bytes());
     out.extend_from_slice(&trimmed_up_to.to_be_bytes());
@@ -212,7 +169,66 @@ fn header(trimmed_up_to: u64) -> Vec<u8> {
     out
 }
 
-/// Whether an intact record starts anywhere after the bad record at `pos`,
+/// Check the header at the start of `bytes` and return its `trimmed_up_to`.
+fn decode_header(bytes: &[u8]) -> Result<u64> {
+    if bytes.len() < HEADER_LEN {
+        return Err(Error::UnrecognisedWal(format!(
+            "{} bytes long, shorter than a WAL header",
+            bytes.len()
+        )));
+    }
+    if bytes[..MAGIC.len()] != MAGIC {
+        return Err(Error::UnrecognisedWal(
+            "not a PalimpsestDB WAL (wrong magic number)".into(),
+        ));
+    }
+    let version = read_u32(&bytes[MAGIC.len()..]);
+    if version != FORMAT_VERSION {
+        return Err(Error::UnrecognisedWal(format!(
+            "format version {version}; this build reads version {FORMAT_VERSION}"
+        )));
+    }
+    let (checked, crc) = bytes[..HEADER_LEN].split_at(HEADER_LEN - 4);
+    if crc32c::crc32c(checked) != read_u32(crc) {
+        return Err(Error::Corruption(
+            "damaged WAL header (CRC32C mismatch)".into(),
+        ));
+    }
+    Ok(read_u64(&bytes[MAGIC.len() + 4..]))
+}
+
+/// Every record after the header, and the length of the file up to the end
+/// of the last one: anything after it is a torn write.
+fn decode_records(bytes: &[u8], trimmed_up_to: u64) -> Result<(Vec<Record>, usize)> {
+    let mut records = Vec::new();
+    let mut last_ts = trimmed_up_to;
+    let mut pos = HEADER_LEN;
+    while pos < bytes.len() {
+        let Some(body) = valid_body_at(bytes, pos) else {
+            // Every commit is synced before the next is appended, so a
+            // torn write is always the last record.
+            if valid_record_after(bytes, pos, last_ts) {
+                return Err(Error::Corruption(format!(
+                    "bad WAL record at byte {pos} is followed by valid records"
+                )));
+            }
+            break;
+        };
+        let record = decode_body(body)?;
+        if record.commit_ts <= last_ts {
+            return Err(Error::Corruption(format!(
+                "WAL record at byte {pos} has Commit Timestamp {}, not above {last_ts} (the previous record's, or where the WAL was trimmed)",
+                record.commit_ts
+            )));
+        }
+        last_ts = record.commit_ts;
+        records.push(record);
+        pos += FRAME_LEN + body.len();
+    }
+    Ok((records, pos))
+}
+
+/// Whether a valid record starts anywhere after the bad record at `pos`,
 /// which makes the damage mid-log rather than a torn write.
 ///
 /// Searching every offset, rather than trusting the bad record's possibly
@@ -224,7 +240,7 @@ fn header(trimmed_up_to: u64) -> Vec<u8> {
 /// would otherwise make the search quadratic in the size of a torn record.
 /// Commit Timestamps go up by one per record, so a Durable record after this
 /// one has a timestamp of at most `max_ts`; and its writes fit in its length.
-fn intact_record_after(bytes: &[u8], pos: usize, last_ts: u64) -> bool {
+fn valid_record_after(bytes: &[u8], pos: usize, last_ts: u64) -> bool {
     let max_ts = last_ts + ((bytes.len() - pos) / (FRAME_LEN + MIN_BODY_LEN)) as u64;
     let plausible = |p: usize| {
         let Some(head) = bytes.get(p..p + FRAME_LEN + MIN_BODY_LEN) else {
@@ -235,12 +251,12 @@ fn intact_record_after(bytes: &[u8], pos: usize, last_ts: u64) -> bool {
         let count = read_u32(&head[FRAME_LEN + 8..]) as usize;
         (1..=max_ts).contains(&ts) && count * MIN_WRITE_LEN <= len.saturating_sub(MIN_BODY_LEN)
     };
-    (pos + 1..bytes.len()).any(|p| plausible(p) && body_at(bytes, p).is_some())
+    (pos + 1..bytes.len()).any(|p| plausible(p) && valid_body_at(bytes, p).is_some())
 }
 
 /// The body of the record at `pos` if its length fits in the file and its
 /// CRC32C matches.
-fn body_at(bytes: &[u8], pos: usize) -> Option<&[u8]> {
+fn valid_body_at(bytes: &[u8], pos: usize) -> Option<&[u8]> {
     let frame = bytes.get(pos..pos + FRAME_LEN)?;
     let len = read_u32(frame) as usize;
     let crc = read_u32(&frame[4..]);
@@ -257,10 +273,10 @@ fn decode_body(body: &[u8]) -> Result<Record> {
     let count = read_u32(reader.take(4).ok_or_else(malformed)?);
     let mut write_set = WriteSet::new();
     for _ in 0..count {
-        let key = reader.bytes().ok_or_else(malformed)?.to_vec();
+        let key = reader.length_prefixed().ok_or_else(malformed)?.to_vec();
         let value = match reader.take(1).ok_or_else(malformed)? {
             [TOMBSTONE] => None,
-            [LIVE] => Some(reader.bytes().ok_or_else(malformed)?.to_vec()),
+            [LIVE] => Some(reader.length_prefixed().ok_or_else(malformed)?.to_vec()),
             _ => return Err(malformed()),
         };
         write_set.insert(key, value);
@@ -289,7 +305,7 @@ impl<'a> Reader<'a> {
     }
 
     /// A length-prefixed byte string.
-    fn bytes(&mut self) -> Option<&'a [u8]> {
+    fn length_prefixed(&mut self) -> Option<&'a [u8]> {
         let len = read_u32(self.take(4)?) as usize;
         self.take(len)
     }
@@ -306,12 +322,12 @@ pub(crate) fn encode_record<'a>(
     body.extend_from_slice(&[0; 4]);
     let mut count: u32 = 0;
     for (key, value) in writes {
-        push_bytes(&mut body, key)?;
+        push_length_prefixed(&mut body, key)?;
         match value {
             None => body.push(TOMBSTONE),
             Some(value) => {
                 body.push(LIVE);
-                push_bytes(&mut body, value)?;
+                push_length_prefixed(&mut body, value)?;
             }
         }
         count += 1;
@@ -319,19 +335,19 @@ pub(crate) fn encode_record<'a>(
     body[8..12].copy_from_slice(&count.to_be_bytes());
 
     let mut out = Vec::with_capacity(FRAME_LEN + body.len());
-    out.extend_from_slice(&len_u32(body.len())?.to_be_bytes());
+    out.extend_from_slice(&len_as_u32(body.len())?.to_be_bytes());
     out.extend_from_slice(&crc32c::crc32c(&body).to_be_bytes());
     out.extend_from_slice(&body);
     Ok(out)
 }
 
-fn push_bytes(out: &mut Vec<u8>, bytes: &[u8]) -> Result<()> {
-    out.extend_from_slice(&len_u32(bytes.len())?.to_be_bytes());
+fn push_length_prefixed(out: &mut Vec<u8>, bytes: &[u8]) -> Result<()> {
+    out.extend_from_slice(&len_as_u32(bytes.len())?.to_be_bytes());
     out.extend_from_slice(bytes);
     Ok(())
 }
 
-fn len_u32(len: usize) -> Result<u32> {
+fn len_as_u32(len: usize) -> Result<u32> {
     u32::try_from(len).map_err(|_| Error::TransactionTooLarge)
 }
 
@@ -354,7 +370,7 @@ mod tests {
     /// A disk holding a WAL with `records` already written and synced.
     fn disk_with(records: &[Vec<u8>]) -> SimDisk {
         let disk = SimDisk::new();
-        let mut bytes = header(0);
+        let mut bytes = encode_header(0);
         for r in records {
             bytes.extend_from_slice(r);
         }
@@ -408,7 +424,7 @@ mod tests {
         wal.append(&record(1, &[(b"k", Some(b"v"))])).unwrap();
         wal.append(&record(2, &[(b"k", None)])).unwrap();
         wal.trim(2).unwrap();
-        assert_eq!(disk.contents(), header(2));
+        assert_eq!(disk.contents(), encode_header(2));
         wal.append(&record(3, &[])).unwrap();
         drop(wal);
         disk.power_loss(0);
@@ -420,7 +436,7 @@ mod tests {
     #[test]
     fn a_damaged_header_is_corruption_and_left_untouched() {
         // A flipped bit raises trimmed_up_to from 0 to 1.
-        let mut damaged = header(0);
+        let mut damaged = encode_header(0);
         damaged[MAGIC.len() + 4 + 7] ^= 1;
         let disk = SimDisk::new();
         disk.set_contents(damaged.clone());
@@ -432,7 +448,7 @@ mod tests {
     fn a_record_not_above_trimmed_up_to_is_corruption() {
         for (ts, ok) in [(5, false), (6, true)] {
             let disk = SimDisk::new();
-            disk.set_contents([header(5), record(ts, &[])].concat());
+            disk.set_contents([encode_header(5), record(ts, &[])].concat());
             assert_eq!(open(&disk).is_ok(), ok, "record {ts} after a trim at 5");
         }
     }
@@ -442,7 +458,11 @@ mod tests {
         let disk = SimDisk::new();
         open(&disk).unwrap();
         disk.power_loss(0);
-        assert_eq!(disk.contents(), header(0), "the file survives power loss");
+        assert_eq!(
+            disk.contents(),
+            encode_header(0),
+            "the file survives power loss"
+        );
     }
 
     #[test]
@@ -534,16 +554,16 @@ mod tests {
     fn partial_header_is_reinitialised() {
         for cut in 0..HEADER_LEN {
             let disk = SimDisk::new();
-            disk.set_contents(header(0)[..cut].to_vec());
+            disk.set_contents(encode_header(0)[..cut].to_vec());
             assert!(open(&disk).unwrap().is_empty(), "cut at {cut}");
-            assert_eq!(disk.contents(), header(0));
+            assert_eq!(disk.contents(), encode_header(0));
         }
         // The size reached disk but the data did not.
         for len in 1..=HEADER_LEN {
             let disk = SimDisk::new();
             disk.set_contents(vec![0; len]);
             assert!(open(&disk).unwrap().is_empty(), "{len} zeros");
-            assert_eq!(disk.contents(), header(0));
+            assert_eq!(disk.contents(), encode_header(0));
         }
     }
 
@@ -569,7 +589,7 @@ mod tests {
             &[0xB8, 0x1B, 0x6D, 0xB7],       // CRC32C of the above
         ]
         .concat();
-        assert_eq!(header(258), trimmed_header);
+        assert_eq!(encode_header(258), trimmed_header);
         #[rustfmt::skip]
         let expected = [
             &[0, 0, 0, 29][..],         // body length
@@ -584,7 +604,7 @@ mod tests {
         .concat();
         let writes: [(&[u8], Option<&[u8]>); 2] = [(b"a", Some(b"1")), (b"b", None)];
         assert_eq!(record(1, &writes), expected);
-        let mut file = header(0);
+        let mut file = encode_header(0);
         file.extend_from_slice(&expected);
         let disk = SimDisk::new();
         disk.set_contents(file);
