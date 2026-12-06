@@ -26,27 +26,26 @@ fn compile_time_send_sync_assertions() {
 fn horizon_tracks_active_snapshots_and_advances_on_drop() {
     let node = common::shop();
 
-    // Begin a reader; horizon stays pinned to reader's snapshot.
     let reader1 = node.begin_transaction();
     let snap1 = reader1.snapshot_ts();
     assert_eq!(node.horizon(), snap1);
 
-    // Commit writes; latest_visible_commit_ts advances, but horizon remains at snap1.
+    // A commit moves the newest Visible commit, but an open reader still
+    // holds the Horizon at its Snapshot.
     node.insert(&collection("shop.orders"), doc! { "item": "book" })
         .unwrap();
     assert_eq!(node.horizon(), snap1);
 
-    // Begin a second reader at the new visible commit.
     let reader2 = node.begin_transaction();
     let snap2 = reader2.snapshot_ts();
     assert!(snap2 > snap1);
     assert_eq!(node.horizon(), snap1);
 
-    // Dropping the first reader advances horizon to reader2's snapshot.
     drop(reader1);
     assert_eq!(node.horizon(), snap2);
 
-    // Dropping reader2 advances horizon past it, to the newest commit.
+    // A commit after reader2's Snapshot, so dropping reader2 moves the
+    // Horizon past it.
     node.insert(&collection("shop.orders"), doc! { "item": "pen" })
         .unwrap();
     assert_eq!(node.horizon(), snap2);
@@ -74,7 +73,8 @@ fn horizon_advances_when_transaction_aborts_or_panics() {
     });
     let _ = handle.join();
 
-    // Horizon should not be pinned by the panicked thread.
+    // A new commit, so a Snapshot the panicked thread left registered would
+    // hold the Horizon behind it.
     node.insert(&collection("shop.orders"), doc! { "item": "pen" })
         .unwrap();
     let next_txn = node.begin_transaction();
@@ -85,10 +85,7 @@ fn horizon_advances_when_transaction_aborts_or_panics() {
 fn begin_fails_fast_when_commit_lock_is_poisoned() {
     let node = common::shop();
 
-    // Poison the commit lock by panicking while holding it.
     node.poison_commit_lock_for_test();
-
-    // begin_transaction() must detect the poisoned commit lock and panic.
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         node.begin_transaction();
     }));
@@ -106,7 +103,6 @@ fn concurrent_threads_stress_test() {
 
     let mut handles = Vec::new();
 
-    // 4 Writer threads
     for thread_id in 0..4 {
         let node = Arc::clone(&node);
         let orders = orders.clone();
@@ -123,7 +119,6 @@ fn concurrent_threads_stress_test() {
         }));
     }
 
-    // 4 Reader threads
     for _ in 0..4 {
         let node = Arc::clone(&node);
         let orders = orders.clone();
@@ -142,7 +137,6 @@ fn concurrent_threads_stress_test() {
         }));
     }
 
-    // Let threads run for 200ms
     thread::sleep(Duration::from_millis(200));
     running.store(false, Ordering::Relaxed);
 
@@ -150,7 +144,7 @@ fn concurrent_threads_stress_test() {
         h.join().expect("thread panicked");
     }
 
-    // After all threads exit, horizon equals latest visible.
+    // With every Transaction gone, nothing holds the Horizon back.
     let h = node.horizon();
     let txn = node.begin_transaction();
     assert_eq!(h, txn.snapshot_ts());
