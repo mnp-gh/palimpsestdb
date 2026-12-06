@@ -41,7 +41,6 @@ impl FjallEngine {
     }
 }
 
-/// The [`StorageError`] a `fjall` error is reported as.
 fn storage_error(e: fjall::Error) -> StorageError {
     match e {
         fjall::Error::Io(e) | fjall::Error::Storage(fjall::LsmError::Io(e)) => StorageError::Io(e),

@@ -12,8 +12,7 @@
 //!
 //! The suite checks the in-process rules of the contract (byte order, batch
 //! atomicity and ordering, read-your-writes). Crash behaviour needs a
-//! persistent engine and is checked by the crash tests that arrive with the
-//! WAL.
+//! Persistent engine, so each such engine checks it in its own tests.
 //!
 //! [`run_reopen`] checks that flushed data survives reopening the same
 //! store. `make` picks a fresh, empty store and returns an opener for it;
@@ -179,7 +178,6 @@ fn scan_is_byte_ordered<E: StorageEngine>(engine: &E) {
     assert_eq!(got, want, "scan must visit keys in unsigned byte order");
 }
 
-/// The keys `scan` visits in `range`.
 fn scanned_keys<E: StorageEngine>(engine: &E, range: &KeyRange) -> Vec<Vec<u8>> {
     collect(engine, range).into_iter().map(|(k, _)| k).collect()
 }
