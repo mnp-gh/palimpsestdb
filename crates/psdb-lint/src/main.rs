@@ -49,7 +49,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// Every `.rs` file under `dir`.
 fn rust_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     for entry in fs::read_dir(dir)? {
@@ -174,8 +173,7 @@ fn has_code_punctuation(text: &str) -> bool {
     text.contains(|c| ";(){}[]=.!:".contains(c))
 }
 
-/// rustfmt never ends a line of code with a lone `.`; prose ends sentences
-/// so.
+/// Prose ends a sentence with a lone `.`; rustfmt never ends code so.
 fn ends_sentence(line: &str) -> bool {
     line.ends_with('.') && !line.ends_with("..")
 }

@@ -136,7 +136,7 @@ fn run<E: StorageEngine>(opened: psdb_core::Result<Node<E>>, mode: &str) {
     }
 }
 
-/// The `--data-dir` path, if given.
+/// The `--data-dir` path, if given. `--help` prints the usage and exits.
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<PathBuf>, String> {
     let mut data_dir = None;
     while let Some(arg) = args.next() {
@@ -501,7 +501,6 @@ fn field_path(text: &str) -> Result<FieldPath, String> {
     text.parse().map_err(message)
 }
 
-/// Split `<ns>.<coll> rest...` into the Collection path and the rest.
 fn split_collection_path(text: &str) -> Result<(CollectionPath, &str), String> {
     let (path, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
     Ok((collection_path(path)?, rest.trim()))
