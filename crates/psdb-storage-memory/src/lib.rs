@@ -76,7 +76,8 @@ pub struct MemoryScan<'a> {
     from: Bound<Vec<u8>>,
     end: Option<Vec<u8>>,
     buffer: std::vec::IntoIter<(Vec<u8>, Vec<u8>)>,
-    /// Whether the last copy reached the end of the range.
+    /// Whether nothing is left to copy: the range is empty, or the last
+    /// copy reached its end.
     done: bool,
 }
 
@@ -92,7 +93,6 @@ impl Iterator for MemoryScan<'_> {
 }
 
 impl MemoryScan<'_> {
-    /// Copy the next [`SCAN_BUFFER`] entries under the read lock.
     fn refill(&mut self) {
         let map = self.engine.map.read().expect("lock poisoned");
         let end = self
