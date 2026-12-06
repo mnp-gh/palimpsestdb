@@ -82,7 +82,7 @@ impl Wal {
     /// - A file shorter than the header whose bytes start the expected
     ///   header, or a file no longer than the header holding only zeros
     ///   (a filesystem may keep the size of an unsynced write but not its
-    ///   data), is a WAL whose creation was interrupted, before any commit,
+    ///   data), is a WAL whose creation never finished, before any commit,
     ///   and is reinitialised. Any other short file is refused.
     /// - A wrong magic number or format version is refused and the file is
     ///   left untouched.
@@ -95,7 +95,7 @@ impl Wal {
     ///   or `trimmed_up_to` for the first, is corruption.
     pub(crate) fn open(mut file: Box<dyn WalFile>) -> Result<(Self, Vec<Record>)> {
         let bytes = file.read_all()?;
-        if creation_was_interrupted(&bytes) {
+        if creation_never_finished(&bytes) {
             file.truncate(0)?;
             file.append(&encode_header(0))?;
             file.sync()?;
@@ -153,7 +153,7 @@ impl Wal {
 
 /// See [`Wal::open`]. The header is synced before any record is appended,
 /// so such a file never held an acknowledged commit.
-fn creation_was_interrupted(bytes: &[u8]) -> bool {
+fn creation_never_finished(bytes: &[u8]) -> bool {
     (bytes.len() < HEADER_LEN && encode_header(0).starts_with(bytes))
         || (bytes.len() <= HEADER_LEN && bytes.iter().all(|&b| b == 0))
 }

@@ -25,7 +25,7 @@ exclude_re = [
     # Equivalent: truncating a WAL with no torn tail cuts it to its own length.
     'replace < with <= in Wal::open',
     # Equivalent: a whole fresh header with no record is rewritten as itself.
-    'replace < with <= in creation_was_interrupted',
+    'replace < with <= in creation_never_finished',
     # Equivalent: at the end of the file there is no record and nothing
     # after it, so the loop stops the same way.
     'replace < with <= in decode_records',
