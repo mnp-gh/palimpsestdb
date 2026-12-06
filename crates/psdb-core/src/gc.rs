@@ -44,9 +44,9 @@ impl<E: StorageEngine> Node<E> {
     /// Catalog entry makes its ID dead: every key under it is deleted,
     /// whatever its timestamp, since IDs are never reused. So is every
     /// Version of a dead Namespace's Collection entries and a dead
-    /// Collection's Index Catalog entries. ID keys stay, so IDs are never
-    /// reused. The Catalog sorts before the data, so dead IDs
-    /// are known before the scan reaches it.
+    /// Collection's Index Catalog entries. ID keys stay, so the IDs stay
+    /// taken. The Catalog sorts before the data, so dead IDs are known
+    /// before the scan reaches the data.
     ///
     /// One pass runs at a time; a second call waits for the first.
     ///

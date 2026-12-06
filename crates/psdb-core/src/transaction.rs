@@ -24,16 +24,15 @@ pub(crate) type Write<'a> = (&'a [u8], Option<&'a [u8]>);
 /// Logical key → new value (`None` deletes), in key order.
 pub(crate) type WriteSet = BTreeMap<Vec<u8>, Option<Vec<u8>>>;
 
-/// A Transaction: reads see the Snapshot taken at [`Node::begin_transaction`] plus
-/// this Transaction's own writes; writes stay in its Write Set until
-/// [`commit`](Self::commit).
+/// A Transaction: reads see the Snapshot taken at
+/// [`Node::begin_transaction`] plus this Transaction's own writes; writes
+/// stay in its Write Set until [`commit`](Self::commit).
 ///
 /// Dropping a Transaction without committing aborts it.
 pub struct Transaction<'node, E: StorageEngine> {
     pub(crate) node: &'node Node<E>,
     snapshot_ts: u64,
-    /// Logical key → new value (`None` deletes). Ordered so scans can
-    /// overlay it on the Snapshot.
+    /// Ordered so scans can overlay it on the Snapshot.
     write_set: WriteSet,
     /// Bytes of every key and value in the Write Set, checked against
     /// [`Limits::max_write_set_bytes`](crate::Limits::max_write_set_bytes).
@@ -103,7 +102,6 @@ impl<'node, E: StorageEngine> Transaction<'node, E> {
             && let Cached::Known(cached) =
                 self.node.catalog_cache.read_at(logical, self.snapshot_ts)
         {
-            // Debug builds check the cache against the engine; release builds skip the read.
             debug_assert_eq!(
                 cached,
                 mvcc::read_at(&self.node.engine, logical, self.snapshot_ts)?,
@@ -150,8 +148,8 @@ impl<'node, E: StorageEngine> Transaction<'node, E> {
         }
         for item in mvcc::scan_range_at(&self.node.engine, range, self.snapshot_ts) {
             let (key, _) = item?;
-            // Skip a value this Transaction deleted.
-            if self.write_set.get(&key) != Some(&None) {
+            let deleted_by_own_write = self.write_set.get(&key) == Some(&None);
+            if !deleted_by_own_write {
                 return Ok(true);
             }
         }
@@ -367,9 +365,9 @@ impl<'node, E: StorageEngine> Transaction<'node, E> {
                 continue;
             }
             // During a build a unique value can still have two owners; keep the
-            // other Document's entry. No entry at the Snapshot may be one a
-            // chunk wrote since, so remove it and let the conflict check
-            // decide (ADR 0013).
+            // other Document's entry. With no entry at the Snapshot, still
+            // write the removal: a chunk may have written one since, and the
+            // write-write check catches it (ADR 0013).
             if let Some(before) = before
                 && (!before.unique || self.read(&before.key)?.is_none_or(|owner| owner == doc_id))
             {
@@ -400,8 +398,8 @@ impl<'node, E: StorageEngine> Transaction<'node, E> {
     ///
     /// The Documents stream: they are read from the engine a chunk at a
     /// time as the iterator advances (ADR 0016), so the Transaction stays
-    /// borrowed (`'txn`) until the iterator is dropped. An Index plan first collects
-    /// the keys of every candidate Document.
+    /// borrowed (`'txn`) until the iterator is dropped. An Index plan first
+    /// collects the keys of every candidate Document.
     ///
     /// # Errors
     ///

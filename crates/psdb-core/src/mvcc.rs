@@ -1,7 +1,7 @@
 //! Version visibility on top of a Storage Engine (ADR 0001).
 //!
 //! Each Version is stored at its physical key (see [`crate::keys`]) with a
-//! value that is either a tombstone or BSON bytes. A Snapshot at `ts` sees,
+//! value that is either a Tombstone or BSON bytes. A Snapshot at `ts` sees,
 //! for each logical key, the newest Version committed at or before `ts`.
 
 use psdb_storage::{KeyRange, StorageEngine, WriteBatch};
@@ -13,7 +13,7 @@ use crate::transaction::Write;
 const TOMBSTONE: u8 = 0x00;
 const LIVE: u8 = 0x01;
 
-/// Encode a Version's value: `None` is a tombstone.
+/// Encode a Version's value: `None` is a Tombstone.
 pub(crate) fn encode_value(value: Option<&[u8]>) -> Vec<u8> {
     match value {
         None => vec![TOMBSTONE],
@@ -55,7 +55,7 @@ pub(crate) fn applied_up_to<E: StorageEngine>(engine: &E) -> Result<u64> {
     }
 }
 
-/// Whether a stored Version value is a tombstone.
+/// Whether a stored Version value is a Tombstone.
 pub(crate) fn is_tombstone(stored: &[u8]) -> bool {
     stored == [TOMBSTONE]
 }

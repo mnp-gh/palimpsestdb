@@ -24,13 +24,13 @@
 //! names concurrently never conflicts; creating the same name, or drawing
 //! the same ID, does, because both Transactions write the same key.
 //!
-//! This module owns the entries and the Namespace and Collection changes.
-//! Schema and Index changes write Catalog entries too, but live with
-//! their rules in [`crate::schema`] and [`crate::index`].
-//!
 //! Index IDs are counted per Collection by `nextIndexId`, which only grows,
 //! so they are never reused either. Creating an Index rewrites the
 //! Collection entry to move the counter, so concurrent creates conflict.
+//!
+//! This module owns the entries and the Namespace and Collection changes.
+//! Schema and Index changes write Catalog entries too, but live with
+//! their rules in [`crate::schema`] and [`crate::index`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::RwLock;
@@ -381,8 +381,8 @@ impl<E: StorageEngine> Transaction<'_, E> {
         entry_id(&value)
     }
 
-    /// The Namespace and Collection IDs at this Snapshot. Records both
-    /// dependencies.
+    /// The Namespace and Collection IDs at this Snapshot. Records the same
+    /// dependencies as [`collection_entry`](Self::collection_entry).
     pub(crate) fn resolve_collection(&mut self, collection: &CollectionPath) -> Result<(u32, u32)> {
         let entry = self.collection_entry(collection)?;
         Ok((entry.namespace_id, entry.id))
