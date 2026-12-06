@@ -1,6 +1,6 @@
 //! Query filters for scanning a Collection.
 //!
-//! Supported in v0.1, in MongoDB syntax:
+//! Supported, in MongoDB syntax:
 //!
 //! - equality: `{ "status": "open" }`
 //! - comparison: `{ "age": { "$gte": 18, "$lt": 65 } }` with `$eq`, `$ne`,
@@ -270,7 +270,6 @@ fn cmp_int_double(i: i64, f: f64) -> Option<Ordering> {
     if f < -TWO_63 {
         return Some(Ordering::Greater);
     }
-    // In range, so the whole part converts to i64 exactly.
     let whole = f.trunc();
     Some(i.cmp(&(whole as i64)).then_with(|| {
         // Same whole part: the fraction decides.

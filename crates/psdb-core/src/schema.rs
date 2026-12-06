@@ -247,7 +247,8 @@ impl<E: StorageEngine> Transaction<'_, E> {
         self.write_collection_entry(&entry)
     }
 
-    /// The Collection Schema: every declared field path and its type.
+    /// The Collection Schema: every declared Field path and its
+    /// declaration.
     ///
     /// # Errors
     ///
