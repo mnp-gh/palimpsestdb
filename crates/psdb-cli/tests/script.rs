@@ -74,15 +74,22 @@ fn a_script_stops_at_its_first_failed_step() {
 }
 
 #[test]
+fn checkpoint_needs_a_data_dir() {
+    assert_eq!(run(&[], "checkpoint\n"), (false, String::new()));
+}
+
+#[test]
 fn a_data_dir_keeps_data_across_runs() {
     let dir = std::env::temp_dir().join(format!("psdb-cli-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let args = ["--data-dir", dir.to_str().unwrap()];
-    let (ok, _) = run(
-        &args,
-        "create-ns shop\ncreate-coll shop.orders\ninsert shop.orders {\"_id\": 1}\n",
+    assert_eq!(
+        run(
+            &args,
+            "create-ns shop\ncreate-coll shop.orders\ninsert shop.orders {\"_id\": 1}\ncheckpoint\n",
+        ),
+        (true, "1\ncheckpointed up to commit 3\n".to_string())
     );
-    assert!(ok);
     assert_eq!(
         run(&args, "get shop.orders 1\n"),
         (true, "{\"_id\":1}\n".to_string())
