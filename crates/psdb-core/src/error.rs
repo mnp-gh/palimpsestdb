@@ -116,9 +116,14 @@ pub enum Error {
     /// Node is reopened. Not an Abort, and not retryable. The Node
     /// is now poisoned.
     CommitOutcomeUnknown(Box<Error>),
-    /// An earlier commit ended in [`Error::CommitOutcomeUnknown`], so
-    /// nothing more can commit until the Node is reopened.
+    /// An earlier commit ended in [`Error::CommitOutcomeUnknown`], or a
+    /// Checkpoint failed, so nothing more can commit or Checkpoint until
+    /// the Node is reopened.
     Poisoned,
+    /// Only a Node with a WAL over a Persistent engine can Checkpoint:
+    /// trimming the WAL behind an engine that forgets would lose every
+    /// trimmed commit on restart.
+    CheckpointUnsupported,
 }
 
 impl Error {
@@ -192,7 +197,10 @@ impl fmt::Display for Error {
                 "commit outcome unknown ({cause}); the transaction may or may not survive a reopen, and the node must be reopened"
             ),
             Error::Poisoned => f.write_str(
-                "an earlier commit's outcome is unknown, so nothing more can commit; reopen the node",
+                "an earlier commit's outcome is unknown or a checkpoint failed, so nothing more can commit; reopen the node",
+            ),
+            Error::CheckpointUnsupported => f.write_str(
+                "checkpoint unsupported: only a node with a WAL over a persistent storage engine can checkpoint",
             ),
         }
     }

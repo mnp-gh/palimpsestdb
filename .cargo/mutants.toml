@@ -22,6 +22,16 @@ exclude_re = [
     # psdb-storage has no engine to test its own default with;
     # psdb-storage-memory's `is_not_persistent` does.
     'replace StorageEngine::is_persistent -> bool with true',
+    # Equivalent: truncating a WAL with no torn tail cuts it to its own length.
+    'replace < with <= in Wal::open',
+    # Equivalent: a whole fresh header with no record is rewritten as itself.
+    'replace < with <= in creation_never_finished',
+    # Equivalent: at the end of the file there is no record and nothing
+    # after it, so the loop stops the same way.
+    'replace < with <= in decode_records',
+    # Equivalent: the bad record at `pos` is never valid, and one a byte
+    # earlier would overlap the valid record before it.
+    'replace \+ with [*-] in valid_record_after',
     # Best effort, and only power loss could tell: the WAL covers whatever
     # the engine had not flushed.
     'replace <impl Drop for Node<E>>::drop with \(\)',
