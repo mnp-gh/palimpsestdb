@@ -58,12 +58,12 @@ pub struct Node<E: StorageEngine> {
     /// the WAL with a newer timestamp; it becomes Visible only once Applied.
     ///
     /// Only the commit lock's holder stores it, after the apply. It lives
-    /// outside [`CommitState`] because `begin_transaction()` and reads load it without
-    /// taking the commit lock.
+    /// outside [`CommitState`] because `begin_transaction()` and reads load
+    /// it without taking the commit lock.
     pub(crate) latest_visible_commit_ts: AtomicU64,
-    /// Set by the commit lock's holder when a commit's outcome is unknown;
-    /// nothing more may commit. Outside [`CommitState`] so read-only commits
-    /// check it without taking the commit lock.
+    /// Set by the commit lock's holder when a commit's outcome is unknown or
+    /// a Checkpoint fails; nothing more may commit. Outside [`CommitState`]
+    /// so read-only commits check it without taking the commit lock.
     pub(crate) poisoned: AtomicBool,
     /// Only the commit lock's holder updates it, after the engine write and
     /// before publishing. Its own lock keeps Catalog reads off the commit lock.
@@ -101,9 +101,10 @@ impl Default for IdGenerator {
     }
 }
 
-/// The state commits serialise on, behind [`Node`]'s commit lock. Only
-/// [`Transaction::commit_under_lock`] should change it, so every commit is
-/// checked, logged and Applied in one place; `apply_commit` skips the checks.
+/// The state commits serialise on, behind [`Node`]'s commit lock. Every
+/// commit goes through [`Transaction::commit_under_lock`], so each is
+/// checked, logged and Applied in one place; calling `apply_commit` directly
+/// would skip the checks.
 pub(crate) struct CommitState {
     /// `None` when nothing is durable.
     wal: Option<Wal>,
@@ -248,10 +249,9 @@ impl<E: StorageEngine> Node<E> {
     }
 
     /// Open a durable Node over any [`WalFile`], such as a `SimDisk` file
-    /// in tests (feature `testing`), taking new IDs from `id_generator`, and replay
-    /// into `engine` the WAL Records above its `applied_up_to` (ADR 0015).
-    /// A torn write at the WAL's end is truncated, and a WAL cut off while
-    /// being created is rewritten.
+    /// in tests (feature `testing`), and replay into `engine` the WAL Records
+    /// above its `applied_up_to` (ADR 0015). A torn write at the WAL's end is
+    /// truncated, and a WAL whose creation never finished is rewritten.
     ///
     /// # Errors
     ///
@@ -606,7 +606,7 @@ impl<E: StorageEngine> Node<E> {
         Ok(())
     }
 
-    /// Induces a panic while holding the commit lock to poison it for testing.
+    /// Poison the commit lock, as a thread panicking mid-commit would.
     #[cfg(any(test, feature = "testing"))]
     #[expect(
         clippy::missing_panics_doc,

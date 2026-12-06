@@ -95,8 +95,8 @@ pub enum Error {
     IdsExhausted,
     /// The Storage Engine failed.
     Storage(StorageError),
-    /// Reading or writing the WAL failed. While opening a Node this is
-    /// returned as is; during a commit it is the cause inside
+    /// Reading or writing the WAL failed. Opening a Node or a Checkpoint
+    /// returns it as is; a commit wraps it in
     /// [`Error::CommitOutcomeUnknown`].
     Io(std::io::Error),
     /// The WAL file has the wrong magic number or an unknown format

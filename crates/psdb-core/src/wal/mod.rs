@@ -302,7 +302,6 @@ impl<'a> Reader<'a> {
         Some(head)
     }
 
-    /// A length-prefixed byte string.
     fn length_prefixed(&mut self) -> Option<&'a [u8]> {
         let len = read_u32(self.take(4)?) as usize;
         self.take(len)
@@ -575,8 +574,8 @@ mod tests {
 
     /// The file layout in this module's doc comment, written out by hand:
     /// a WAL written by an older build of this format version must still
-    /// open. The CRC was
-    /// computed with a separate bitwise CRC32C, not the `crc32c` crate.
+    /// open. The CRC was computed with a separate bitwise CRC32C, not the
+    /// `crc32c` crate.
     #[test]
     fn file_layout_matches_the_documented_bytes() {
         #[rustfmt::skip]
