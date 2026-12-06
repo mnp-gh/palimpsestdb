@@ -1,6 +1,6 @@
 # Comment bookkeeping
 
-Status: needs-triage
+Status: resolved
 
 Start after v0.4.6 is merged. Go through every comment in `crates/` once and hold it to the rule in `docs/CONVENTIONS.md`: a `//` comment says why, never what the code does. A doc comment says what a reader cannot get from the name and signature.
 
@@ -19,4 +19,4 @@ Found while reviewing v0.4.6, so look for the same elsewhere:
 ## Done when
 
 - Every remaining comment passes the rule above.
-- One pull request per crate, so each stays reviewable.
+- Reviewable: one pull request with a commit per group (the storage crates; the shell and psdb-lint; psdb-core in four), since the whole change is about 75 lines.
