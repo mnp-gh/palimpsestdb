@@ -279,8 +279,9 @@ fn persistent_shop(engine: &Arc<PersistentMemory>, disk: &SimDisk) -> Node<Arc<P
     node
 }
 
-/// Magic, format version and `trimmed_up_to`: a WAL holding no Record.
-const HEADER_BYTES: usize = 20;
+/// Magic, format version, `trimmed_up_to` and their CRC32C: a WAL holding
+/// no Record.
+const HEADER_BYTES: usize = 24;
 
 #[test]
 fn a_checkpoint_trims_the_wal_and_reopens_where_it_left_off() {
