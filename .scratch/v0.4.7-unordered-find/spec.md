@@ -1,6 +1,6 @@
 # v0.4.7: Unordered find, streamed listings
 
-Status: ready-for-agent
+Status: resolved
 
 Needs v0.4.4 (pull iterators). v0.4.3 streams `find` but still buffers every candidate key of an Index plan to keep Document ID order, and leaves Catalog listings unstreamed. This drops the order promise so nothing is buffered ([ADR 0017](../../docs/adr/0017-find-results-are-unordered.md)), and streams listings so a Namespace can hold ~1M Collections.
 

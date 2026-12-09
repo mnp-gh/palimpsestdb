@@ -51,6 +51,9 @@ use crate::transaction::{Transaction, WriteSet};
 /// The newest Version of every Namespace, Collection and Index Catalog
 /// entry, Tombstones included, with its Commit Timestamp. It is complete, so
 /// a key missing from it was never written and is absent at every Snapshot.
+// shortcut: it holds the whole Catalog in RAM, loaded when the Node opens;
+// upgrade to loading on demand or a bounded cache (Unscheduled) when a
+// Node's Catalog outgrows memory.
 #[derive(Default)]
 pub(crate) struct CatalogCache(RwLock<BTreeMap<Vec<u8>, CachedVersion>>);
 
@@ -316,14 +319,16 @@ impl<E: StorageEngine> Transaction<'_, E> {
 
     /// The names of every Namespace, in byte order.
     ///
+    /// The names stream from the engine at the Snapshot, like
+    /// [`find`](Self::find)'s Documents, so the Transaction stays borrowed
+    /// until the iterator is dropped.
+    ///
     /// # Errors
     ///
     /// Only [the errors every operation can return](crate::Error#errors-every-operation-can-return).
-    pub fn list_namespaces(&mut self) -> Result<Vec<String>> {
-        self.scan(&keys::namespaces_prefix())?
-            .values()
-            .map(|v| entry_name(v))
-            .collect()
+    /// The iterator yields the read errors.
+    pub fn list_namespaces(&mut self) -> Result<impl Iterator<Item = Result<String>> + '_> {
+        Ok(self.list_names(&keys::namespaces_prefix()))
     }
 
     /// Create a Collection in an existing Namespace.
@@ -359,15 +364,27 @@ impl<E: StorageEngine> Transaction<'_, E> {
 
     /// The names of every Collection in a Namespace, in byte order.
     ///
+    /// The names stream, as in [`list_namespaces`](Self::list_namespaces).
+    ///
     /// # Errors
     ///
-    /// [`Error::NoSuchNamespace`] if the Namespace does not exist.
-    pub fn list_collections(&mut self, namespace: &str) -> Result<Vec<String>> {
+    /// [`Error::NoSuchNamespace`] if the Namespace does not exist. The
+    /// iterator yields the read errors.
+    pub fn list_collections(
+        &mut self,
+        namespace: &str,
+    ) -> Result<impl Iterator<Item = Result<String>> + '_> {
         let ns_id = self.resolve_namespace(namespace)?;
-        self.scan(&keys::collections_prefix(ns_id))?
-            .values()
-            .map(|v| entry_name(v))
-            .collect()
+        Ok(self.list_names(&keys::collections_prefix(ns_id)))
+    }
+
+    /// The names in the Catalog entries under `prefix`, read from the engine
+    /// rather than the Catalog cache, so a listing never copies every entry
+    /// of a Namespace with ~1M Collections.
+    // `use<..>` leaves `prefix` out, as `scan_range` leaves out its range.
+    fn list_names(&self, prefix: &[u8]) -> impl Iterator<Item = Result<String>> + use<'_, E> {
+        self.scan_range(&KeyRange::prefix(prefix))
+            .map(|item| item.and_then(|(_, value)| entry_name(&value)))
     }
 
     /// The ID of a Namespace at this Snapshot. Records the dependency, so the

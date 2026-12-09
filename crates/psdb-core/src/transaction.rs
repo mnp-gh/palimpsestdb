@@ -161,8 +161,9 @@ impl<'node, E: StorageEngine> Transaction<'node, E> {
     }
 
     /// Every live value under `prefix`: the Snapshot with own writes
-    /// overlaid, in key order. Catalog listings come from the Catalog cache
-    /// when it has the answer.
+    /// overlaid, in key order, from the Catalog cache when it has the
+    /// answer. Only a Collection's Index listing uses it: it runs on every
+    /// Document operation, and a Collection has few Indexes.
     pub(crate) fn scan(&self, prefix: &[u8]) -> Result<BTreeMap<Vec<u8>, Vec<u8>>> {
         let range = KeyRange::prefix(prefix);
         if keys::is_catalog_entry_key(prefix)
@@ -205,10 +206,12 @@ impl<'node, E: StorageEngine> Transaction<'node, E> {
 
     /// Every live key and value in `range`: the Snapshot with own writes
     /// overlaid, in key order, pulled from one engine iterator (ADR 0018).
+    // `use<..>` leaves `range` out: the iterator keeps a clone, so callers
+    // may pass a temporary.
     pub(crate) fn scan_range(
         &self,
         range: &KeyRange,
-    ) -> impl Iterator<Item = Result<(Vec<u8>, Vec<u8>)>> + '_ {
+    ) -> impl Iterator<Item = Result<(Vec<u8>, Vec<u8>)>> + use<'_, 'node, E> {
         let snapshot = mvcc::scan_range_at(&self.node.engine, range, self.snapshot_ts);
         let range = range.clone();
         let own = self
