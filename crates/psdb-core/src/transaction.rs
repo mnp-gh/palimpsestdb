@@ -2,6 +2,7 @@
 //! wins Snapshot Isolation at commit.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use std::sync::atomic::Ordering;
 
 use bson::{Bson, Document, RawDocument};
@@ -23,6 +24,9 @@ pub(crate) type Write<'a> = (&'a [u8], Option<&'a [u8]>);
 
 /// Logical key → new value (`None` deletes), in key order.
 pub(crate) type WriteSet = BTreeMap<Vec<u8>, Option<Vec<u8>>>;
+
+/// Documents read as they are pulled, each as its key and stored bytes.
+type StoredDocuments<'a> = Box<dyn Iterator<Item = Result<(Vec<u8>, Vec<u8>)>> + 'a>;
 
 /// A Transaction: reads see the Snapshot taken at
 /// [`Node::begin_transaction`] plus this Transaction's own writes; writes
@@ -390,16 +394,15 @@ impl<'node, E: StorageEngine> Transaction<'node, E> {
         self.write_all(writes)
     }
 
-    /// Every Document in the Collection that matches `filter`, in Document
-    /// ID order. Reads candidates from a range of `_id`s or from an Index
-    /// when one fits the filter (see [`Node::create_index`]), and the
-    /// whole Collection otherwise; either way every candidate is checked
-    /// against the whole filter.
+    /// Every Document in the Collection that matches `filter`, in no
+    /// particular order (ADR 0017). Reads candidates from a range of `_id`s
+    /// or from an Index when one fits the filter (see
+    /// [`Node::create_index`]), and the whole Collection otherwise; either
+    /// way every candidate is checked against the whole filter.
     ///
     /// The Documents stream: they are read from the engine a chunk at a
     /// time as the iterator advances (ADR 0016), so the Transaction stays
-    /// borrowed (`'txn`) until the iterator is dropped. An Index plan first
-    /// collects the keys of every candidate Document.
+    /// borrowed (`'txn`) until the iterator is dropped.
     ///
     /// # Errors
     ///
@@ -420,14 +423,7 @@ impl<'node, E: StorageEngine> Transaction<'node, E> {
                     let documents = this.scan_range(&entry.documents());
                     Box::new(documents.map(|item| item.map(|(_, bytes)| bytes)))
                 }
-                Some(ranges) => {
-                    let keys = this.candidate_keys(&entry.prefix(), &ranges)?;
-                    // A key whose Document is gone (`read` gives `None`) is skipped.
-                    Box::new(
-                        keys.into_iter()
-                            .filter_map(|key| this.read(&key).transpose()),
-                    )
-                }
+                Some(ranges) => Box::new(this.read_plan(entry, ranges)),
             };
         Ok(std::iter::from_fn(move || {
             while let Some(bytes) = candidates.next() {
@@ -445,32 +441,79 @@ impl<'node, E: StorageEngine> Transaction<'node, E> {
         }))
     }
 
-    /// The keys of the Documents an Index plan's `ranges` name. A set, so a
-    /// Document found through several ranges is read once, in Document ID
-    /// order.
-    fn candidate_keys(
+    /// The Documents an Index plan's `ranges` name in the Collection
+    /// `entry`, each once. The ranges are read in turn, and a Document that
+    /// lies in an earlier range is skipped: it was a candidate there, checked
+    /// against the same filter at the same Snapshot (ADR 0017).
+    fn read_plan(
         &self,
-        prefix: &[u8],
+        entry: CollectionEntry,
+        ranges: Vec<CandidateRange>,
+    ) -> impl Iterator<Item = Result<Vec<u8>>> + '_ {
+        // Each range's iterator needs the plan, and the returned iterator
+        // owns them all, so they share it.
+        let entry = Rc::new(entry);
+        let ranges = Rc::new(ranges);
+        (0..ranges.len()).flat_map(move |k| {
+            let (entry, ranges) = (Rc::clone(&entry), Rc::clone(&ranges));
+            self.read_range(&entry.prefix(), &ranges[k])
+                .filter_map(move |item| {
+                    let (key, bytes) = match item {
+                        Ok(document) => document,
+                        Err(e) => return Some(Err(e)),
+                    };
+                    match Self::lies_in_any(&ranges[..k], &entry, &key, &bytes) {
+                        Ok(false) => Some(Ok(bytes)),
+                        // Already a candidate under an earlier range.
+                        Ok(true) => None,
+                        Err(e) => Some(Err(e)),
+                    }
+                })
+        })
+    }
+
+    /// Whether any of `ranges` holds the Document `bytes`, stored at `key`
+    /// in the Collection `entry`.
+    fn lies_in_any(
         ranges: &[CandidateRange],
-    ) -> Result<BTreeSet<Vec<u8>>> {
-        let mut keys = BTreeSet::new();
+        entry: &CollectionEntry,
+        key: &[u8],
+        bytes: &[u8],
+    ) -> Result<bool> {
+        let doc = document::raw(bytes)?;
+        // shortcut: every candidate is checked against every earlier range, so
+        // work grows with the square of the range count; upgrade with the
+        // Unscheduled roadmap item for huge `$or`s.
         for range in ranges {
-            match range {
-                CandidateRange::Documents(range) => {
-                    for item in self.scan_range(range) {
-                        let (key, _) = item?;
-                        keys.insert(key);
-                    }
-                }
-                CandidateRange::Index(range) => {
-                    for item in self.scan_range(range) {
-                        let (_, doc_id) = item?;
-                        keys.insert([prefix, &doc_id].concat());
-                    }
-                }
+            if range.holds(entry, key, doc)? {
+                return Ok(true);
             }
         }
-        Ok(keys)
+        Ok(false)
+    }
+
+    /// The key and value of every Document `range` names, in the Collection
+    /// whose keys start with `prefix`.
+    fn read_range(&self, prefix: &[u8], range: &CandidateRange) -> StoredDocuments<'_> {
+        match range {
+            CandidateRange::Documents(range) => Box::new(self.scan_range(range)),
+            CandidateRange::Index(range) => {
+                let prefix = prefix.to_vec();
+                Box::new(self.scan_range(range).filter_map(move |item| {
+                    let doc_id = match item {
+                        Ok((_, doc_id)) => doc_id,
+                        Err(e) => return Some(Err(e)),
+                    };
+                    let key = [prefix.as_slice(), &doc_id].concat();
+                    match self.read(&key) {
+                        Ok(Some(bytes)) => Some(Ok((key, bytes))),
+                        // A key whose Document is gone is skipped.
+                        Ok(None) => None,
+                        Err(e) => Some(Err(e)),
+                    }
+                }))
+            }
+        }
     }
 
     /// The decoded Document in `bytes` if it matches `filter`, else `None`.

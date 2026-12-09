@@ -522,24 +522,22 @@ fn check(
         values.dedup();
         prop_assert_eq!(values.len(), len, "a Ready unique Index over duplicates");
     }
+    // Sorted by `_id`, since `find` promises no order (ADR 0017).
+    let find = |txn: &mut Transaction<'_, Engine>, filter: Document| {
+        let mut found: Vec<_> = txn
+            .find(orders, &filter)
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        found.sort_by_key(|doc| doc.get_i32("_id").unwrap());
+        found
+    };
     let check_slot = |txn: &mut Transaction<'_, Engine>, view: BTreeMap<i32, i32>| {
-        let all = txn
-            .find(orders, &doc! {})
-            .unwrap()
-            .map(Result::unwrap)
-            .collect::<Vec<_>>();
+        let all = find(txn, doc! {});
         prop_assert_eq!(all, as_docs(&view), "at Snapshot {}", txn.snapshot_ts());
-        let high = txn
-            .find(orders, &doc! { "n": { "$gte": 2 } })
-            .unwrap()
-            .map(Result::unwrap)
-            .collect::<Vec<_>>();
+        let high = find(txn, doc! { "n": { "$gte": 2 } });
         prop_assert_eq!(high, as_docs(view.iter().filter(|(_, n)| **n >= 2)));
-        let three = txn
-            .find(orders, &doc! { "n": 3 })
-            .unwrap()
-            .map(Result::unwrap)
-            .collect::<Vec<_>>();
+        let three = find(txn, doc! { "n": 3 });
         prop_assert_eq!(three, as_docs(view.iter().filter(|(_, n)| **n == 3)));
         Ok(())
     };

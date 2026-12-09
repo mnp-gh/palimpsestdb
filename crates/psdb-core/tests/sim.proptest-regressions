@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 92d5622eeb89f72cc814b1c592f44a9a674fb15b24d72ee40061af1c299b44f8 # shrinks to actions = [Insert(1, 0, 0), Insert(1, 2, 1), Commit(0), Commit(1), Replace(3, 0, 1), Commit(3), StartBuild, BuildStep, Delete(2, 2), Commit(2), BuildStep, Insert(3, 1, 1), Commit(3)], seed = 0
+cc 3a20905ec1fe72eb891cce5ede9607d9adf5f91cf930a2929367e9a540874e67 # shrinks to actions = [Insert(0, 4, 2), Commit(0), Begin(1), StartBuild, BuildStep, Insert(0, 0, 3)], seed = 0
