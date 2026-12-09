@@ -529,8 +529,11 @@ impl<E: StorageEngine> Node<E> {
     /// drop every Index still Building, in one commit (ADR 0013).
     pub(crate) fn drop_building_indexes(&self) -> Result<()> {
         self.run(|t| {
-            for namespace in t.list_namespaces()? {
-                for name in t.list_collections(&namespace)? {
+            // Collected first: a listing borrows `t`, which the loop writes through.
+            let namespaces: Vec<String> = t.list_namespaces()?.collect::<Result<_>>()?;
+            for namespace in namespaces {
+                let names: Vec<String> = t.list_collections(&namespace)?.collect::<Result<_>>()?;
+                for name in names {
                     let entry = t.collection_entry(&CollectionPath::new(&namespace, &name)?)?;
                     for index in entry
                         .indexes

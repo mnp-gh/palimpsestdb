@@ -239,15 +239,12 @@ fn execute<'node, E: StorageEngine>(
             println!("aborted");
         }
 
-        #[expect(
-            clippy::redundant_closure_for_method_calls,
-            reason = "the suggested `Transaction::list_namespaces` does not compile: \
-            a method path cannot accept a Transaction of any lifetime, as `with_txn` requires"
-        )]
-        "namespaces" => print_names(&with_txn(node, txn, |t| t.list_namespaces())?),
+        "namespaces" => print_names(with_txn(node, txn, |t| t.list_namespaces()?.collect())?),
         "create-ns" => with_txn(node, txn, |t| t.create_namespace(rest))?,
         "drop-ns" => with_txn(node, txn, |t| t.drop_namespace(rest))?,
-        "colls" => print_names(&with_txn(node, txn, |t| t.list_collections(rest))?),
+        "colls" => print_names(with_txn(node, txn, |t| {
+            t.list_collections(rest)?.collect()
+        })?),
         "create-coll" => {
             let coll = collection_path(rest)?;
             with_txn(node, txn, |t| t.create_collection(&coll))?;
@@ -594,7 +591,7 @@ fn not_found(id: &Bson) {
     }
 }
 
-fn print_names(names: &[String]) {
+fn print_names(names: Vec<String>) {
     for name in names {
         println!("{name}");
     }

@@ -422,13 +422,8 @@ impl<E: StorageEngine> Node<E> {
     /// # Errors
     ///
     /// Those of [`Transaction::list_namespaces`], then of [`Transaction::commit`].
-    #[expect(
-        clippy::redundant_closure_for_method_calls,
-        reason = "the suggested `Transaction::list_namespaces` does not compile: \
-            a method path cannot accept a Transaction of any lifetime, as `run` requires"
-    )]
     pub fn list_namespaces(&self) -> Result<Vec<String>> {
-        self.run(|t| t.list_namespaces())
+        self.run(|t| t.list_namespaces()?.collect())
     }
 
     /// Autocommit [`Transaction::create_collection`].
@@ -455,7 +450,7 @@ impl<E: StorageEngine> Node<E> {
     ///
     /// Those of [`Transaction::list_collections`], then of [`Transaction::commit`].
     pub fn list_collections(&self, namespace: &str) -> Result<Vec<String>> {
-        self.run(|t| t.list_collections(namespace))
+        self.run(|t| t.list_collections(namespace)?.collect())
     }
 
     /// Autocommit [`Transaction::insert`].

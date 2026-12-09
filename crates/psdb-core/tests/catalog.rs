@@ -5,8 +5,15 @@ mod common;
 use common::collection;
 
 use bson::{Bson, doc};
-use psdb_core::{CollectionPath, Error, Node};
+use psdb_core::{CollectionPath, Error, Node, Transaction};
 use psdb_storage_memory::MemoryEngine;
+
+/// The names `txn` lists in `namespace`.
+fn collections(txn: &mut Transaction<'_, MemoryEngine>, namespace: &str) -> Vec<String> {
+    txn.list_collections(namespace)
+        .and_then(Iterator::collect)
+        .expect("listing failed")
+}
 
 #[test]
 fn create_list_drop() {
@@ -69,7 +76,7 @@ fn ddl_rolls_back_with_its_transaction() {
     t.insert(&collection("shop.audit"), doc! { "_id": 1 })
         .unwrap();
     assert_eq!(
-        t.list_collections("shop").unwrap(),
+        collections(&mut t, "shop"),
         ["audit", "orders"],
         "visible to itself"
     );
@@ -107,9 +114,9 @@ fn recreated_namespace_starts_empty() {
 fn catalog_is_frozen_at_the_snapshot() {
     let node = common::shop();
     let mut t1 = node.begin_transaction();
-    assert_eq!(t1.list_collections("shop").unwrap(), ["orders"]);
+    assert_eq!(collections(&mut t1, "shop"), ["orders"]);
     node.create_collection(&collection("shop.audit")).unwrap();
-    assert_eq!(t1.list_collections("shop").unwrap(), ["orders"]);
+    assert_eq!(collections(&mut t1, "shop"), ["orders"]);
     assert!(matches!(
         t1.insert(&collection("shop.audit"), doc! {}),
         Err(Error::NoSuchCollection { .. })
@@ -234,4 +241,26 @@ fn concurrent_creates_of_different_names_both_commit() {
         node.list_collections("shop").unwrap(),
         ["audit", "orders", "returns"]
     );
+}
+
+#[test]
+fn a_listing_read_partway_still_matches_its_snapshot() {
+    let node = common::shop();
+    let names: Vec<String> = (0..200).map(|i| format!("c{i:03}")).collect();
+    for name in &names {
+        node.create_collection(&collection(&format!("shop.{name}")))
+            .unwrap();
+    }
+    let mut txn = node.begin_transaction();
+    let mut listing = txn.list_collections("shop").unwrap();
+    let mut listed: Vec<String> = listing.by_ref().take(10).map(Result::unwrap).collect();
+    // Sorts among the names not listed yet, so a listing that read past
+    // its Snapshot would return it.
+    node.create_collection(&collection("shop.c150x")).unwrap();
+    node.drop_collection(&collection("shop.c160")).unwrap();
+    listed.extend(listing.map(Result::unwrap));
+
+    let mut want = names;
+    want.push("orders".into());
+    assert_eq!(listed, want, "every name once, at the Snapshot");
 }

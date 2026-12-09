@@ -14,7 +14,7 @@ PalimpsestDB grows in small versions, each adding one hard idea on top of a work
 | v0.4.4 | Pull iterators | Done |
 | v0.4.5 | Persistent engine | Done |
 | v0.4.6 | Checkpoint | Done |
-| v0.4.7 | Unordered find | Planned |
+| v0.4.7 | Unordered find | Done |
 | v0.5 | Serializable | Planned |
 | v0.6 | Server | Planned |
 | v0.7 | Access | Planned |
