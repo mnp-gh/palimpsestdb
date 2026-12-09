@@ -216,8 +216,11 @@ fn other_threads_commit_while_an_index_builds() {
     );
 
     let all = node.find(&orders, &doc! {}).unwrap();
-    let ids = |docs: &[bson::Document]| -> Vec<Bson> {
-        docs.iter().map(|d| d.get("_id").unwrap().clone()).collect()
+    // Sorted, since `find` promises no order (ADR 0017).
+    let ids = |docs: &[bson::Document]| -> Vec<i32> {
+        let mut ids: Vec<i32> = docs.iter().map(|d| d.get_i32("_id").unwrap()).collect();
+        ids.sort_unstable();
+        ids
     };
     for (filter, values) in [
         (doc! { "n": 7 }, 7..=7),

@@ -144,6 +144,31 @@ pub(crate) enum CandidateRange {
     Documents(KeyRange),
 }
 
+impl CandidateRange {
+    /// Whether this range holds the Document `doc`, stored at `key` in the
+    /// Collection `entry`: its key, or its entry in one of the Indexes.
+    pub(crate) fn holds(
+        &self,
+        entry: &CollectionEntry,
+        key: &[u8],
+        doc: &RawDocument,
+    ) -> Result<bool> {
+        match self {
+            Self::Documents(range) => Ok(range.contains(key)),
+            Self::Index(range) => {
+                let doc_id = &key[entry.prefix().len()..];
+                for index in &entry.indexes {
+                    let index_entry = entry.index_entry(index, doc, doc_id)?;
+                    if index_entry.is_some_and(|e| range.contains(&e.key)) {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+        }
+    }
+}
+
 /// The ranges of the Collection with Catalog entry `collection` to read
 /// for `filter`, or `None` to scan the whole Collection. Every Document the
 /// filter can match is in at least one range; ranges may overlap.

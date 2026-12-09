@@ -20,8 +20,11 @@ fn field(field_type: FieldType, strict: bool) -> FieldSchema {
     FieldSchema { field_type, strict }
 }
 
+/// The `_id`s of `docs`, sorted, since `find` promises no order (ADR 0017).
 fn ids(docs: &[Document]) -> Vec<Bson> {
-    docs.iter().map(|d| d.get("_id").unwrap().clone()).collect()
+    let mut ids: Vec<Bson> = docs.iter().map(|d| d.get("_id").unwrap().clone()).collect();
+    ids.sort_by_key(|id| id.as_i32().expect("every _id in these tests is an int"));
+    ids
 }
 
 /// `shop.orders` with `path` declared and indexed.
@@ -1369,6 +1372,36 @@ fn index_plan_with_overlapping_ranges_returns_each_document_once() {
     ] };
     let found = node.find(&orders, &filter).unwrap();
     assert_eq!(ids(&found), (0..9).map(Bson::Int32).collect::<Vec<_>>());
+}
+
+#[test]
+fn an_or_of_an_index_and_an_id_returns_a_document_in_both_once() {
+    let node = indexed("age", FieldType::Int, false, false);
+    let orders = collection("shop.orders");
+    node.insert(&orders, doc! { "_id": 1, "age": 30 }).unwrap();
+    node.insert(&orders, doc! { "_id": 2, "age": 30 }).unwrap();
+    node.insert(&orders, doc! { "_id": 3, "age": 40 }).unwrap();
+    let filter = doc! { "$or": [{ "age": 30 }, { "_id": 1 }] };
+    let found = node.find(&orders, &filter).unwrap();
+    assert_eq!(ids(&found), [Bson::Int32(1), Bson::Int32(2)]);
+}
+
+#[test]
+fn a_nested_or_with_overlapping_branches_returns_each_document_once() {
+    let node = indexed("age", FieldType::Int, false, false);
+    let orders = collection("shop.orders");
+    for id in 0..6 {
+        node.insert(&orders, doc! { "_id": id, "age": id * 10 })
+            .unwrap();
+    }
+    // Documents 2 and 3 lie in all three ranges, nested ones included, so
+    // each comes back three times unless earlier ranges are checked.
+    let filter = doc! { "$or": [
+        { "age": { "$lte": 30 } },
+        { "$or": [{ "_id": { "$gte": 2 } }, { "age": { "$gte": 20 } }] },
+    ] };
+    let found = node.find(&orders, &filter).unwrap();
+    assert_eq!(ids(&found), (0..6).map(Bson::Int32).collect::<Vec<_>>());
 }
 
 #[test]
