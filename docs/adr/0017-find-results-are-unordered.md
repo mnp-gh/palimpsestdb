@@ -11,6 +11,6 @@
 ## Consequences
 
 - Without `$or`, an Index plan streams one range in chunks, with no buffer and no duplicates (Field Types are scalar, so a Document has at most one entry per Index).
-- `$or` branches can overlap, so a Document can be found under several. It is returned under the first branch whose ranges contain it: a candidate from branch *i* is dropped if it lies in any range of branches 0..*i*-1. This needs no memory, unlike a set of returned IDs (MongoDB's way). Work per Document grows with the branch count; the fix for huge `$or`s is on the roadmap.
+- `$or` branches can overlap, so a Document can be found under several. It is returned under the first range that contains it: the ranges are read in turn, and a candidate from range *k* is dropped if it lies in any range 0..*k*-1. This needs no memory, unlike a set of returned IDs (MongoDB's way). Work per Document grows with the branch count; the fix for huge `$or`s is on the roadmap.
 - Tests that compare an Index plan against a full scan compare sorted Document IDs.
 - v0.8's sort is a step on top of the stream: it walks an Index when one gives the requested order, and sorts what the stream returns otherwise.

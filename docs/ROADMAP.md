@@ -119,6 +119,7 @@ Before v0.5 starts: Index builds can starve writers, a known v0.4 issue ([10](..
 
 - `tokio` network front end ([ADR 0007](./adr/0007-runtime-model.md)) with its own wire protocol ([ADR 0003](./adr/0003-own-wire-protocol.md))
 - Rust client with a retrying `with_transaction` helper; CLI over the network
+- Remove `Node::find` and `Node::list_*`, which collect into a `Vec`: the client and the Transaction API, which stream, replace them
 - Group-commit thread, automatic Checkpoints, CPU thread pool
 
 ## v0.7: Access
@@ -154,7 +155,7 @@ Before v0.5 starts: Index builds can starve writers, a known v0.4 issue ([10](..
 - A `decimal128` Field Type, with exact decimal comparison against integers and doubles in filters (today Decimal128 compares only for equality)
 - Range comparisons on binary values: filters only test binary for equality, so a `binary` Index answers equality only. Decide an order first (MongoDB: length, subtype, bytes; our key encoding: subtype, bytes)
 - Huge `$or`s: `find` drops a Document found again under a later branch by checking it against every earlier branch's ranges, so work per Document grows with the branch count ([ADR 0017](./adr/0017-find-results-are-unordered.md)). If huge `$or`s show up, put a Bloom filter over emitted IDs in front of the range check, or merge equality branches in the planner
-- A Catalog that does not fit in RAM: the Catalog cache holds the newest Version of every Catalog entry, so 1M Collections means 1M entries in memory. Listings stream from the engine since v0.4.7; the cache itself still has to shrink (load on demand, or bounded with eviction)
+- A Catalog that does not fit in RAM: the Catalog cache holds the newest Version of every Catalog entry, so 1M Collections means 1M entries in memory. Listings stream from the engine since v0.4.7; the cache itself still has to shrink (load on demand, or bounded with eviction). Estimated from the encoding, not measured: about 230 B per Collection and 165 B per Index, so about 1 GB at 1M Collections with a few Indexes each, all read when the Node opens
 
 ## v2.x: Distribution
 
