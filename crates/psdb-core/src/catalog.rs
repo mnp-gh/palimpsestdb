@@ -391,6 +391,20 @@ impl<E: StorageEngine> Transaction<'_, E> {
         })
     }
 
+    /// The keys of the Index Catalog entries still Building, found in one
+    /// pass over every Collection's Index entries, so Recovery never lists
+    /// Namespaces or Collections. Dropped Collections' entries are included.
+    pub(crate) fn building_index_keys(&self) -> Result<Vec<Vec<u8>>> {
+        let mut building = Vec::new();
+        for entry in self.scan_range(&KeyRange::prefix(&keys::index_catalogs_prefix())) {
+            let (key, value) = entry?;
+            if CollectionEntry::decode_index(&key, &value)?.state == IndexState::Building {
+                building.push(key);
+            }
+        }
+        Ok(building)
+    }
+
     /// The ID of a Namespace at this Snapshot. Records the dependency, so the
     /// commit aborts if the Namespace is dropped concurrently.
     pub(crate) fn resolve_namespace(&mut self, name: &str) -> Result<u32> {
