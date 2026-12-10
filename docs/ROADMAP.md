@@ -145,6 +145,7 @@ Before v0.5 starts: Index builds can starve writers, a known v0.4 issue ([10](..
 - Power-loss testing of the persistent engine (data the OS had not written yet), e.g. on a fault-injecting filesystem such as LazyFS
 - Making a field Strict on a busy Collection: writers enforce it while the existing Documents are checked in chunks, like a background Index build, so a steady stream of new Documents cannot make the change abort on every retry
 - Measure the space field names cost after compression; decide on a per-Collection field-name dictionary from the numbers (Documents stay BSON until then)
+- Collection commit locks, if benchmarks show the need: run commit conflict checks and Index build chunk scans under a per-Collection lock instead of the commit lock, so a large Write Set or a build in one Collection does not stall commits in others ([spec](../.scratch/v1.0-hardening/issues/04-collection-commit-locks.md)). To keep it cheap, v0.5 keys Read Marker state by Collection, and v0.6 keeps conflict checks separate from group commit's batched Apply and fsync
 
 ## Unscheduled
 
