@@ -34,11 +34,11 @@ Effort now (on v0.4.7): about 2–3 days. Roughly 200–300 lines plus tests and
 
 Effort after v0.5: about 1–2 days more. v0.5 adds Read Marker validation to the same pre-apply section, written assuming the commit lock serialises every validation. Partitioning it later means locking the slots of the Collections a Transaction read too (or write skew across disjoint slots slips through), and re-checking SSI under partitioned validation. In return, v0.5's history checker would verify the change.
 
-Effort at v1.0: about 3–5 days. On top of v0.5's rework, group commit (if v0.6 adds it) batches `apply_commit` under a leader's fsync, and a commit's slots must stay held until that fsync covers it. v0.9's own Storage Engine changes what each conflict-check seek costs, so measure on it, not earlier.
+Effort at v1.0: about 3–5 days. On top of v0.5's rework, v0.6's group commit batches `apply_commit` under a leader's fsync, and a commit's slots must stay held until that fsync covers it. v0.9's own Storage Engine changes what each conflict-check seek costs, so measure on it, not earlier.
 
 Constraints on earlier versions, so this stays cheap:
 
 - v0.5: keep Read Marker state keyed by Collection, and validate a Transaction only against markers of Collections it read or wrote.
-- v0.6: if group commit lands, keep the conflict checks a separate step before the batched Apply and fsync, so slots can later wrap the checks without redesigning group commit.
+- v0.6: keep the conflict checks a separate step before the batched Apply and fsync, so slots can later wrap the checks without redesigning group commit.
 
 Measure first: time the checks against the fsync on a bulk insert and on small Transactions, with concurrent clients through the server.

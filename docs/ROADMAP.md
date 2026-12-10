@@ -112,6 +112,7 @@ A single-threaded library with no network, no durability and no garbage collecti
 Before v0.5 starts: Index builds can starve writers, a known v0.4 issue ([10](../.scratch/v0.4-concurrency/issues/10-index-build-starves-writers.md)). The build only yields between chunks, and std's `Mutex` is unfair, so writers can wait out a whole build; locally about 11% of runs under CPU contention, never on an idle 8-core machine.
 
 - Serializable Snapshot Isolation with Read Markers, escalating key → range → Collection past a configurable per-Transaction threshold; Read Markers outlive commit until every overlapping Transaction finishes ([ADR 0002](./adr/0002-ssi-not-2pl.md))
+- Read Marker state keyed by Collection, and a Transaction validated only against markers of Collections it read or wrote, so v1.0's Collection commit locks can partition validation ([04](../.scratch/v1.0-hardening/issues/04-collection-commit-locks.md))
 - Later: read-only safe-snapshot optimisation
 - History checker (Elle-style) running in the simulator
 
@@ -121,6 +122,7 @@ Before v0.5 starts: Index builds can starve writers, a known v0.4 issue ([10](..
 - Rust client with a retrying `with_transaction` helper; CLI over the network
 - Remove `Node::find` and `Node::list_*`, which collect into a `Vec`: the client and the Transaction API, which stream, replace them
 - Group-commit thread, automatic Checkpoints, CPU thread pool
+- Group commit keeps conflict checks a step before the batched Apply and fsync, so v1.0's Collection commit locks can wrap the checks without redesigning it ([04](../.scratch/v1.0-hardening/issues/04-collection-commit-locks.md))
 
 ## v0.7: Access
 
@@ -145,7 +147,7 @@ Before v0.5 starts: Index builds can starve writers, a known v0.4 issue ([10](..
 - Power-loss testing of the persistent engine (data the OS had not written yet), e.g. on a fault-injecting filesystem such as LazyFS
 - Making a field Strict on a busy Collection: writers enforce it while the existing Documents are checked in chunks, like a background Index build, so a steady stream of new Documents cannot make the change abort on every retry
 - Measure the space field names cost after compression; decide on a per-Collection field-name dictionary from the numbers (Documents stay BSON until then)
-- Collection commit locks, if benchmarks show the need: run commit conflict checks and Index build chunk scans under a per-Collection lock instead of the commit lock, so a large Write Set or a build in one Collection does not stall commits in others ([spec](../.scratch/v1.0-hardening/issues/04-collection-commit-locks.md)). To keep it cheap, v0.5 keys Read Marker state by Collection, and v0.6 keeps conflict checks separate from group commit's batched Apply and fsync
+- Collection commit locks, if benchmarks show the need: run commit conflict checks and Index build chunk scans under a per-Collection lock instead of the commit lock, so a large Write Set or a build in one Collection does not stall commits in others ([spec](../.scratch/v1.0-hardening/issues/04-collection-commit-locks.md)). To keep it cheap, v0.5 keys Read Marker state by Collection, and v0.6 keeps conflict checks separate from group commit's batched Apply and fsync (see those versions)
 
 ## Unscheduled
 
