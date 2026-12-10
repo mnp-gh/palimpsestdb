@@ -16,8 +16,14 @@ The test is `#[ignore]`d until this is fixed; re-enable it as part of the fix.
 
 ## Fix
 
-A hand-off in the build loop, without a new dependency: count commits waiting for the commit lock (increment before `lock()`, decrement once held), and after each chunk, if any were waiting when the build released the lock, wait until one of them has taken it before the next chunk. Bounded, so a stream of new writers cannot stall the build either.
+Make the commit lock a first-come, first-served ticket lock ([ADR 0019](../../../docs/adr/0019-commit-lock-serves-first-come-first-served.md)), without a new dependency:
 
-A fair mutex (`parking_lot::FairMutex`) does the same with a new dependency and no lock poisoning, which the Panics docs and `begin_fails_fast_when_commit_lock_is_poisoned` rely on.
+- New module `crates/psdb-core/src/commit_lock.rs`: `CommitLock` owns `state: Mutex<CommitState>` (private, so nothing takes it without a ticket), `tickets: Mutex<TicketCounter>` with `TicketCounter { next, serving }`, and a Condvar `released`. It exposes only `lock()`, returning a `CommitGuard`, and `is_poisoned()`.
+- `lock()` draws `tickets.next`, waits on `released` until `tickets.serving` equals its ticket, then locks `state`. If `state` is poisoned, it advances `serving` before panicking, so the threads queued behind it panic in turn instead of hanging.
+- `CommitGuard`'s drop (also on panic) unlocks `state`, advances `serving` and calls `released.notify_all()`, with `// shortcut: every release wakes every waiter; give each waiter its own Condvar if a profile shows it`.
+- `Node.commit_lock` becomes a `CommitLock`. `Transaction::commit`, `IndexBuild::step`, `Node::checkpoint` and `poison_commit_lock_for_test` keep calling `commit_lock.lock()`; `begin()` keeps calling `is_poisoned()`. `Node::create_index` loses `yield_now()` and its `shortcut:` comment.
+- `ARCHITECTURE.md` gains the module.
 
-Done when the test is no longer ignored and passes 80 of 80 runs under the contention above, the `shortcut:` comment in `Node::create_index` is gone, and the ROADMAP item is removed.
+Rejected: a one-way hand-off (the build can still be starved), a two-way hand-off (covers only the build), `parking_lot::FairMutex` (no lock poisoning, which the Panics docs and `begin_fails_fast_when_commit_lock_is_poisoned` rely on), and holding the lock for the whole build (the lock is per Node).
+
+Done when `other_threads_commit_while_an_index_builds` is no longer ignored and passes 80 of 80 runs under the contention above (its writers commit with no pause, so it also hangs if the build starves), `cargo fmt --check`, `scripts/lint.sh` and `scripts/mutants.sh` pass, and the ROADMAP paragraph is removed.

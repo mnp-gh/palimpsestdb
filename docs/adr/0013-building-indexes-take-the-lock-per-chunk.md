@@ -20,3 +20,4 @@ From v0.4 an Index build no longer holds the commit lock end to end (ADR 0010). 
 - A Building Index already counts as its field's one Index: a second create on that field fails as if it existed, dropping the Collection or the Index stops the build at its next chunk with Index Build Cancelled, which is not retryable (the only ways to stop one), and a duplicate found by a unique build fails it with Duplicate Value and one commit removes its Catalog entry.
 - Recovery drops any Index still Building, since no build survives a restart; the client creates it again, and Garbage Collection reclaims its entries.
 - Chunks remain ordinary fsynced commits, so the WAL format and ADR 0010's reasons for chunking are unchanged.
+- Between chunks, other commits get through only if the commit lock is fair: [ADR 0019](./0019-commit-lock-serves-first-come-first-served.md) makes it first come, first served.
