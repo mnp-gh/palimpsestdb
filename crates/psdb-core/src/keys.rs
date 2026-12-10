@@ -178,9 +178,14 @@ pub(crate) fn collection_entry_key(namespace_id: u32, name: &str) -> Vec<u8> {
     key
 }
 
+/// The prefix of every Index Catalog entry, of every Collection.
+pub(crate) fn index_catalogs_prefix() -> Vec<u8> {
+    collection_prefix(SYSTEM_NAMESPACE, INDEXES_COLLECTION)
+}
+
 /// The prefix of every Index Catalog entry of one Collection (ADR 0014).
 pub(crate) fn index_catalog_prefix(namespace_id: u32, collection_id: u32) -> Vec<u8> {
-    let mut key = collection_prefix(SYSTEM_NAMESPACE, INDEXES_COLLECTION);
+    let mut key = index_catalogs_prefix();
     key.extend_from_slice(&namespace_id.to_be_bytes());
     key.extend_from_slice(&collection_id.to_be_bytes());
     key
