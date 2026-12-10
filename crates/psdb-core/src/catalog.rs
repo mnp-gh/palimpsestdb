@@ -381,10 +381,14 @@ impl<E: StorageEngine> Transaction<'_, E> {
     /// The names in the Catalog entries under `prefix`, read from the engine
     /// rather than the Catalog cache, so a listing never copies every entry
     /// of a Namespace with ~1M Collections.
-    // `use<..>` leaves `prefix` out, as `scan_range` leaves out its range.
+    // `use<..>` leaves `prefix` out: the iterator does not borrow it, so
+    // callers may pass a temporary.
     fn list_names(&self, prefix: &[u8]) -> impl Iterator<Item = Result<String>> + use<'_, E> {
-        self.scan_range(&KeyRange::prefix(prefix))
-            .map(|item| item.and_then(|(_, value)| entry_name(&value)))
+        let entries = self.scan_range(&KeyRange::prefix(prefix));
+        entries.map(|entry| {
+            let (_key, value) = entry?;
+            entry_name(&value)
+        })
     }
 
     /// The ID of a Namespace at this Snapshot. Records the dependency, so the

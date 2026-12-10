@@ -532,8 +532,9 @@ impl<E: StorageEngine> Node<E> {
             // Collected first: a listing borrows `t`, which the loop writes through.
             let namespaces: Vec<String> = t.list_namespaces()?.collect::<Result<_>>()?;
             for namespace in namespaces {
-                let names: Vec<String> = t.list_collections(&namespace)?.collect::<Result<_>>()?;
-                for name in names {
+                let collections: Vec<String> =
+                    t.list_collections(&namespace)?.collect::<Result<_>>()?;
+                for name in collections {
                     let entry = t.collection_entry(&CollectionPath::new(&namespace, &name)?)?;
                     for index in entry
                         .indexes

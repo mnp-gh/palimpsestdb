@@ -10,9 +10,10 @@ use psdb_storage_memory::MemoryEngine;
 
 /// The names `txn` lists in `namespace`.
 fn collections(txn: &mut Transaction<'_, MemoryEngine>, namespace: &str) -> Vec<String> {
-    txn.list_collections(namespace)
-        .and_then(Iterator::collect)
-        .expect("listing failed")
+    let listing = txn.list_collections(namespace).expect("listing failed");
+    listing
+        .collect::<Result<_, _>>()
+        .expect("reading the listing failed")
 }
 
 #[test]
