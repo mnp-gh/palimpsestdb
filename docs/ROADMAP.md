@@ -15,6 +15,7 @@ PalimpsestDB grows in small versions, each adding one hard idea on top of a work
 | v0.4.5 | Persistent engine | Done |
 | v0.4.6 | Checkpoint | Done |
 | v0.4.7 | Unordered find | Done |
+| v0.4.8 | Fair commit lock | Planned |
 | v0.5 | Serializable | Planned |
 | v0.6 | Server | Planned |
 | v0.7 | Access | Planned |
@@ -107,9 +108,11 @@ A single-threaded library with no network, no durability and no garbage collecti
 - `find` promises no order until sort exists, so an Index plan streams instead of buffering candidate keys; an `$or` drops a Document already found under an earlier branch by checking that branch's ranges ([ADR 0017](./adr/0017-find-results-are-unordered.md))
 - Catalog listings stream from the engine at the Snapshot, not the Catalog cache, so a Namespace can hold ~1M Collections
 
-## v0.5: Serializable
+## v0.4.8: Fair commit lock
 
-Before v0.5 starts: Index builds can starve writers, a known v0.4 issue ([10](../.scratch/v0.4-concurrency/issues/10-index-build-starves-writers.md)). The build only yields between chunks, and std's `Mutex` is unfair, so writers can wait out a whole build; locally about 11% of runs under CPU contention, never on an idle 8-core machine.
+- The commit lock serves its takers first come, first served, so an Index build no longer starves writers between chunks (about 11% of runs under CPU contention before), and writers cannot starve the build ([ADR 0019](./adr/0019-commit-lock-serves-first-come-first-served.md), [issue 10](../.scratch/v0.4-concurrency/issues/10-index-build-starves-writers.md))
+
+## v0.5: Serializable
 
 - Serializable Snapshot Isolation with Read Markers, escalating key → range → Collection past a configurable per-Transaction threshold; Read Markers outlive commit until every overlapping Transaction finishes ([ADR 0002](./adr/0002-ssi-not-2pl.md))
 - Read Marker state keyed by Collection, and a Transaction validated only against markers of Collections it read or wrote, so v1.0's Collection commit locks can partition validation ([04](../.scratch/v1.0-hardening/issues/04-collection-commit-locks.md))

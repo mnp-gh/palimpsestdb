@@ -13,7 +13,7 @@ Today `Transaction::commit_under_lock` (`transaction.rs`) runs its conflict chec
 
 ## Change
 
-- A fixed array of commit slots (mutexes) in `Node`, indexed by a hash of the Collection ID: bounded memory at ~1M Collections, nothing created or reclaimed per Collection. Two Collections sharing a slot wait for each other; add a `shortcut:` comment with the slot count.
+- A fixed array of commit slots (mutexes) in `Node`, indexed by a hash of the Collection ID: bounded memory at ~1M Collections, nothing created or reclaimed per Collection. Two Collections sharing a slot wait for each other; add a `shortcut:` comment with the slot count. Each slot serves its takers first come, first served, like the commit lock (ADR 0019): an Index build holds its Collection's slot per chunk, so an unfair slot would let it starve that Collection's writers.
 - A key maps to a slot: Document and Index entry keys and a Collection's Catalog entry and its Index entries by Collection ID; a Namespace entry by Namespace ID; keys outside any Namespace (`create_namespace`) to one root slot.
 - A commit takes the slots of its written keys, its `catalog_entry_reads` and its `collection_content_reads`, in ascending slot order (no deadlock), runs the checks, then takes the commit lock for `apply_commit`. It releases the commit lock, then the slots. Slots are held through `apply_commit`, so no conflicting commit validates before this one is Applied.
 - `collection_updated_at` leaves `CommitState`: it is read in the checks, now outside the commit lock. Either per slot, or a concurrent map; v1.0 issue 02 (its growth) may be solved at the same time.

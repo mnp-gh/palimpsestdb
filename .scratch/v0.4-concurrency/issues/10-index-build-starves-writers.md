@@ -26,4 +26,4 @@ Make the commit lock a first-come, first-served ticket lock ([ADR 0019](../../..
 
 Rejected: a one-way hand-off (the build can still be starved), a two-way hand-off (covers only the build), `parking_lot::FairMutex` (no lock poisoning, which the Panics docs and `begin_fails_fast_when_commit_lock_is_poisoned` rely on), and holding the lock for the whole build (the lock is per Node).
 
-Done when `other_threads_commit_while_an_index_builds` is no longer ignored and passes 80 of 80 runs under the contention above (its writers commit with no pause, so it also hangs if the build starves), `cargo fmt --check`, `scripts/lint.sh` and `scripts/mutants.sh` pass, and the ROADMAP paragraph is removed.
+Done when `other_threads_commit_while_an_index_builds` is no longer ignored and passes 80 of 80 runs under the contention above (its writers commit with no pause, so it also hangs if the build starves), `cargo fmt --check`, `scripts/lint.sh` and `scripts/mutants.sh` pass, and ROADMAP's v0.4.8 row is marked Done.
