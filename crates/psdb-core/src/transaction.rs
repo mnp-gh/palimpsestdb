@@ -162,8 +162,9 @@ impl<'node, E: StorageEngine> Transaction<'node, E> {
 
     /// Every live value under `prefix`: the Snapshot with own writes
     /// overlaid, in key order, from the Catalog cache when it has the
-    /// answer. Only a Collection's Index listing uses it: it runs on every
-    /// Document operation, and a Collection has few Indexes.
+    /// answer. Only the Index listing in `collection_entry` uses it: that
+    /// listing runs on every Document operation and is short, since a
+    /// Collection has few Indexes.
     pub(crate) fn scan(&self, prefix: &[u8]) -> Result<BTreeMap<Vec<u8>, Vec<u8>>> {
         let range = KeyRange::prefix(prefix);
         if keys::is_catalog_entry_key(prefix)
