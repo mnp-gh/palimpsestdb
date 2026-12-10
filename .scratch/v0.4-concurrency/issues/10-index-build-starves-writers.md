@@ -1,6 +1,6 @@
 # Index builds can starve writers
 
-Status: ready-for-agent
+Status: resolved
 Priority: fix before v0.5 starts
 
 `Node::create_index` builds in chunks, releasing the commit lock between them so other commits get through (ADR 0013). Between chunks it only calls `std::thread::yield_now()` (`index.rs`, the `shortcut:` comment). std's `Mutex` makes no fairness promise, so the build can take the lock straight back before a waiting writer runs: writers then wait for the whole build, which is what background builds exist to prevent.
