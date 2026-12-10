@@ -472,14 +472,7 @@ impl<E: StorageEngine> Node<E> {
         unique: bool,
     ) -> Result<()> {
         let mut build = self.start_build(collection, path, unique)?;
-        while !build.step()? {
-            // std's Mutex is unfair: without this the build often takes the
-            // commit lock straight back and starves waiting writers.
-            // shortcut: a hint, not a guarantee, and writers do starve under
-            // CPU contention; fix before v0.5
-            // (.scratch/v0.4-concurrency/issues/10-index-build-starves-writers.md).
-            std::thread::yield_now();
-        }
+        while !build.step()? {}
         Ok(())
     }
 
@@ -584,7 +577,7 @@ impl<E: StorageEngine> IndexBuild<'_, E> {
     ///
     /// If one of the Node's locks is poisoned; see [`Node`](crate::Node#panics).
     pub fn step(&mut self) -> Result<bool> {
-        let mut commit_state = self.node.commit_lock.lock().expect("lock poisoned");
+        let mut commit_state = self.node.commit_lock.lock();
         let outcome = match self.index_next_chunk(&mut commit_state) {
             Ok(true) => Ok(false),
             Ok(false) => self.mark_ready(&mut commit_state).map(|()| true),

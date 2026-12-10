@@ -558,7 +558,7 @@ impl<'node, E: StorageEngine> Transaction<'node, E> {
         if self.write_set.is_empty() && !node.poisoned.load(Ordering::Relaxed) {
             return Ok(self.snapshot_ts);
         }
-        let mut commit_state = node.commit_lock.lock().expect("lock poisoned");
+        let mut commit_state = node.commit_lock.lock();
         self.commit_under_lock(&mut commit_state)
     }
 
@@ -688,7 +688,7 @@ mod tests {
     #[test]
     fn read_only_commit_does_not_wait_for_the_commit_lock() {
         let node = Node::new(MemoryEngine::new()).unwrap();
-        let held = node.commit_lock.lock().unwrap();
+        let held = node.commit_lock.lock();
         let (done, finished) = mpsc::channel();
         thread::scope(|s| {
             s.spawn(|| done.send(node.begin_transaction().commit()).unwrap());

@@ -25,6 +25,7 @@ Inside `psdb-core`, from the public API down:
 
 ```
 Node, Transaction                         public API; commits
+  commit_lock                             commits served first come, first served
   gc                                      removing Versions below the Horizon
   catalog, index, schema, filter,         what keys and values mean
   document, collection_path, field_path
@@ -41,7 +42,7 @@ Modules are cut by concept, not by type. `Node`, `Transaction` and `CollectionEn
 |---|---|
 | How is a key laid out? | `keys` (ADR 0008) |
 | Which Version does a Snapshot see? | `mvcc` |
-| How does a commit get checked and logged? | `transaction` (`commit_under_lock`), `node` (`CommitState`) |
+| How does a commit get checked and logged? | `transaction` (`commit_under_lock`), `node` (`CommitState`), `commit_lock` (`CommitLock`) |
 | What does a Catalog entry hold? | `catalog` (`CollectionEntry`) |
 | What may change in a Collection Schema? | `schema` |
 | How is an Index created, built, or kept in step with a write? | `index` (`index_entry`, `create_index`, `create_index_on_empty`, `IndexBuild::step`) |
@@ -84,7 +85,7 @@ So everything a Collection owns sits under one prefix, `namespace_id ‖ collect
 
 **Catalog changes** (creating or dropping Namespaces and Collections, schema and Index changes) are ordinary writes to Catalog keys, so they commit or abort with the rest of their Transaction (ADR 0006). Changing a schema rewrites the Collection's entry; creating an Index rewrites it too (`nextIndexId`) and writes the Index's own entry, while dropping an Index or marking it Ready writes only the Index's entry (ADR 0014). A concurrent writer recorded a read of all of them, so it aborts at commit.
 
-**An Index build** (`Node::create_index`) takes the commit lock one chunk at a time (ADR 0013):
+**An Index build** (`Node::create_index`) takes the commit lock one chunk at a time (ADR 0013). The commit lock (`CommitLock`, in `commit_lock`) is a ticket lock serving takers first come, first served, so the build's next chunk queues behind writers already waiting and neither starves the other (ADR 0019):
 
 1. An ordinary Transaction writes the Index's Catalog entry as Building, taking its ID from `nextIndexId` in the Collection's entry. From then on `write_document` maintains it like any Index, but `index::plan` uses only Ready ones. A writer whose Snapshot predates this commit read the old entry, so it aborts with Collection Changed.
 2. Each `IndexBuild::step` takes the commit lock and re-reads the Collection's entries at the newest Commit Timestamp. It stops with Index Build Cancelled unless the Namespace, Collection and Index IDs still match and the Index is still Building. It then reads the next chunk (at most 1024 Documents or 16 MiB) at that timestamp, from an engine iterator opened for that chunk (one kept open could return a Version a writer replaced since: ADR 0018), and commits its entries through `commit_under_lock`, outside the Write Set cap. A unique Index fails with Duplicate Value only on an entry naming another Document, since a writer may have indexed this one already.

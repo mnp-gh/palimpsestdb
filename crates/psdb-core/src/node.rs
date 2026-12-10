@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::catalog::CatalogCache;
 use crate::collection_path::CollectionPath;
+use crate::commit_lock::CommitLock;
 use crate::document::Limits;
 use crate::error::{Error, Result};
 use crate::field_path::FieldPath;
@@ -52,7 +53,7 @@ pub struct Node<E: StorageEngine> {
     pub(crate) id_generator: IdGenerator,
     /// Holding the lock serialises commits, which keeps them logged and
     /// applied in Commit Timestamp order.
-    pub(crate) commit_lock: Mutex<CommitState>,
+    pub(crate) commit_lock: CommitLock,
     /// The newest Visible Commit Timestamp: its writes are Applied to the
     /// engine, so new Snapshots are taken here. A commit may already be in
     /// the WAL with a newer timestamp; it becomes Visible only once Applied.
@@ -325,7 +326,7 @@ impl<E: StorageEngine> Node<E> {
             engine,
             limits,
             id_generator,
-            commit_lock: Mutex::new(CommitState::new(wal)),
+            commit_lock: CommitLock::new(CommitState::new(wal)),
             latest_visible_commit_ts: AtomicU64::new(last),
             poisoned: AtomicBool::new(false),
             catalog_cache,
@@ -572,7 +573,7 @@ impl<E: StorageEngine> Node<E> {
     ///
     /// If one of the Node's locks is poisoned; see [`Node`](crate::Node#panics).
     pub fn checkpoint(&self) -> Result<u64> {
-        let mut commit_state = self.commit_lock.lock().expect("lock poisoned");
+        let mut commit_state = self.commit_lock.lock();
         let Some(wal) = &mut commit_state.wal else {
             return Err(Error::CheckpointUnsupported);
         };
@@ -609,7 +610,7 @@ impl<E: StorageEngine> Node<E> {
     )]
     pub fn poison_commit_lock_for_test(&self) {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _guard = self.commit_lock.lock().expect("lock poisoned");
+            let _guard = self.commit_lock.lock();
             panic!("test induced panic to poison commit lock");
         }));
     }

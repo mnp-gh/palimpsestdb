@@ -17,6 +17,7 @@
 
 mod catalog;
 mod collection_path;
+mod commit_lock;
 mod document;
 mod error;
 mod field_path;
