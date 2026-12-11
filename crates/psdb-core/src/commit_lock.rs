@@ -12,7 +12,7 @@ use crate::node::CommitState;
 pub(crate) struct CommitLock {
     /// Private, so nothing can take it without a ticket.
     state: Mutex<CommitState>,
-    tickets: Mutex<TicketCounter>,
+    ticket_counter: Mutex<TicketCounter>,
     released: Condvar,
 }
 
@@ -25,7 +25,7 @@ impl CommitLock {
     pub(crate) fn new(state: CommitState) -> Self {
         Self {
             state: Mutex::new(state),
-            tickets: Mutex::new(TicketCounter {
+            ticket_counter: Mutex::new(TicketCounter {
                 next: 0,
                 serving: 0,
             }),
@@ -47,12 +47,14 @@ impl CommitLock {
     }
 
     fn wait_for_turn(&self) -> Turn<'_> {
-        let mut tickets = self.tickets.lock().expect("lock poisoned");
-        let ticket = tickets.next;
-        tickets.next += 1;
+        let mut ticket_counter = self.ticket_counter.lock().expect("lock poisoned");
+        let ticket = ticket_counter.next;
+        ticket_counter.next += 1;
         let _served = self
             .released
-            .wait_while(tickets, |tickets| tickets.serving != ticket)
+            .wait_while(ticket_counter, |ticket_counter| {
+                ticket_counter.serving != ticket
+            })
             .expect("lock poisoned");
         Turn(self)
     }
@@ -89,7 +91,7 @@ struct Turn<'a>(&'a CommitLock);
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
         let lock = self.0;
-        lock.tickets.lock().expect("lock poisoned").serving += 1;
+        lock.ticket_counter.lock().expect("lock poisoned").serving += 1;
         // shortcut: every release wakes every waiter; give each waiter its
         // own Condvar if a profile shows it
         lock.released.notify_all();
@@ -109,8 +111,8 @@ mod tests {
     }
 
     fn queued(lock: &CommitLock) -> u64 {
-        let tickets = lock.tickets.lock().unwrap();
-        tickets.next - tickets.serving
+        let ticket_counter = lock.ticket_counter.lock().unwrap();
+        ticket_counter.next - ticket_counter.serving
     }
 
     #[test]
