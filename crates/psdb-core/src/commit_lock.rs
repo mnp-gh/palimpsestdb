@@ -12,11 +12,11 @@ use crate::node::CommitState;
 pub(crate) struct CommitLock {
     /// Private, so nothing can take it without a ticket.
     state: Mutex<CommitState>,
-    tickets: Mutex<Tickets>,
+    tickets: Mutex<TicketCounter>,
     released: Condvar,
 }
 
-struct Tickets {
+struct TicketCounter {
     next: u64,
     serving: u64,
 }
@@ -25,7 +25,7 @@ impl CommitLock {
     pub(crate) fn new(state: CommitState) -> Self {
         Self {
             state: Mutex::new(state),
-            tickets: Mutex::new(Tickets {
+            tickets: Mutex::new(TicketCounter {
                 next: 0,
                 serving: 0,
             }),
