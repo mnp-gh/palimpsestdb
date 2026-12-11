@@ -72,6 +72,9 @@ impl CommitLock {
 pub(crate) struct CommitGuard<'a> {
     // Fields drop in order: `state` unlocks before the next ticket is served.
     state: MutexGuard<'a, CommitState>,
+    // Its own value, not a `Drop` on `CommitGuard`: it serves the next ticket
+    // even if `lock()` panics before a guard exists, and only after `state`
+    // unlocks, since a struct's own `drop` runs before its fields drop.
     _turn: Turn<'a>,
 }
 
