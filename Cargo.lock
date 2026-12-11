@@ -631,7 +631,7 @@ dependencies = [
 
 [[package]]
 name = "psdb-cli"
-version = "0.4.0"
+version = "0.4.8"
 dependencies = [
  "bson",
  "psdb-core",
@@ -645,7 +645,7 @@ dependencies = [
 
 [[package]]
 name = "psdb-core"
-version = "0.4.0"
+version = "0.4.8"
 dependencies = [
  "bson",
  "crc32c",
@@ -660,21 +660,21 @@ dependencies = [
 
 [[package]]
 name = "psdb-lint"
-version = "0.4.0"
+version = "0.4.8"
 dependencies = [
  "syn 2.0.119",
 ]
 
 [[package]]
 name = "psdb-storage"
-version = "0.4.0"
+version = "0.4.8"
 dependencies = [
  "psdb-storage",
 ]
 
 [[package]]
 name = "psdb-storage-fjall"
-version = "0.4.0"
+version = "0.4.8"
 dependencies = [
  "fjall",
  "psdb-storage",
@@ -682,7 +682,7 @@ dependencies = [
 
 [[package]]
 name = "psdb-storage-memory"
-version = "0.4.0"
+version = "0.4.8"
 dependencies = [
  "psdb-storage",
 ]
