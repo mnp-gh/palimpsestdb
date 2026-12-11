@@ -10,8 +10,12 @@ use crate::node::CommitState;
 /// and waits until it is served, so a taker that releases the lock and asks
 /// again at once queues behind those already waiting.
 pub(crate) struct CommitLock {
-    /// Private, so nothing can take it without a ticket.
+    /// Private, so nothing can take it without a ticket. The ticket already
+    /// leaves it uncontended; the Mutex hands out `&mut` from `&self` without
+    /// `unsafe`, and its poisoning fails takers fast after a panic.
     state: Mutex<CommitState>,
+    /// A Mutex, not atomics: `released` needs one to wait without a lost
+    /// wakeup.
     ticket_counter: Mutex<TicketCounter>,
     released: Condvar,
 }
